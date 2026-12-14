@@ -4,3 +4,6 @@ Copyright 2026 Idan Ralbag and contributors
 This repository includes patches for Shaon (Copyright 2026 Aviv Sinai) and
 Hilan MCP (Copyright 2026 udah1). Their MIT notices are in licenses/.
 See THIRD_PARTY.md for the upstream revisions and dependency information.
+
+Israel holiday data is provided by Hebcal.com under CC BY 4.0.
+See licenses/hebcal-data-CC-BY-4.0.md for attribution and modifications.

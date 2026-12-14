@@ -33,6 +33,14 @@ Stop the bot before upgrading or running `npm run doctor -- YYYY-MM-DD`, refresh
 - `/month YYYY-MM`, `/types`, `/reports [corrections]`, `/balances`, and `/payroll` are read-only. `/alerts on` opts in to one daily meaningful-change check. `/payslip YYYY-MM` and `/form106 YYYY` save locally; export with `npm run export -- exact-file.pdf new-destination.pdf`. To send the selected PDF to the paired chat, explicitly opt in with `/pdfsharing on`, then request `/sendpdf payslip YYYY-MM` or `/sendpdf form106 YYYY`. Bot chats are not end-to-end encrypted.
 - Setup and doctor do not write attendance. Keep writes disabled until the operator has verified the employer in an authorized pilot. With the service stopped, use `npm run enable-writes -- YYYY-MM-DD` (Docker: `docker compose run --rm bot enable-writes YYYY-MM-DD`) only after checking compatibility in an authorized pilot. The command requires explicit local confirmation and another read-only check. Refreshing setup disables writes and invalidates outstanding Telegram approvals. Rotate secrets locally; no credentials, bearer tokens or passwords should be sent in Telegram.
 
+## Usage and privacy
+
+This is an independent, unofficial project and is not sponsored or endorsed by Hilan, Telegram, Hebcal.com, or any employer. Use it only for an account you are authorized to access and only where the employer and applicable service terms permit the workflow. The Hilan adapters depend on unofficial portal behavior; compatibility and permission can vary. Stop on a login challenge or a change in portal behavior; this project does not bypass access controls. Check reports in Hilan before relying on the bot for payroll.
+
+Daily reviews use an offline, attributed [Israel holiday dataset](licenses/hebcal-data-CC-BY-4.0.md), valid for 2020–2035. Outside that range the bot suppresses calendar-based alerts and proposals rather than assuming a workday. Manual exact-date commands are unaffected.
+
+Your local host holds credentials, attendance state, and any cached payroll documents. Payroll PDF files stored by the provider are not encrypted by the application. Protect the host and volumes, keep PDF sharing disabled unless needed, and keep credentials, payroll data, and unredacted logs out of GitHub issues or public posts. See [SECURITY.md](SECURITY.md) for reporting.
+
 ## Verification status and limits
 
 | Capability | Employer/support status |
