@@ -1,0 +1,15 @@
+name: hilan-telegram-bot
+services:
+  bot:
+    image: hilan-telegram-bot:0.1.0-dev.0
+    build: .
+    init: true
+    restart: unless-stopped
+    volumes:
+      - hilan-state:/state
+      - hilan-key:/keys
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  hilan-state:
+  hilan-key:

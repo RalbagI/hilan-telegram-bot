@@ -1,0 +1,3539 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 6c7f6ce..f0826e1 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -310,6 +310,16 @@ dependencies = [
+  "windows-link",
+ ]
+ 
++[[package]]
++name = "chrono-tz"
++version = "0.10.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
++dependencies = [
++ "chrono",
++ "phf 0.12.1",
++]
++
+ [[package]]
+ name = "cipher"
+ version = "0.5.2"
+@@ -549,7 +559,7 @@ dependencies = [
+  "cssparser-macros",
+  "dtoa-short",
+  "itoa",
+- "phf",
++ "phf 0.14.0",
+  "smallvec",
+ ]
+ 
+@@ -1594,6 +1604,15 @@ version = "2.3.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+ 
++[[package]]
++name = "phf"
++version = "0.12.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
++dependencies = [
++ "phf_shared 0.12.1",
++]
++
+ [[package]]
+ name = "phf"
+ version = "0.14.0"
+@@ -1601,7 +1620,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
+ dependencies = [
+  "phf_macros",
+- "phf_shared",
++ "phf_shared 0.14.0",
+  "serde",
+ ]
+ 
+@@ -1612,7 +1631,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "41b585a510fb76fdebead6897982ef2a03a21d8e6cbcca904999742a4afc6ffe"
+ dependencies = [
+  "phf_generator",
+- "phf_shared",
++ "phf_shared 0.14.0",
+ ]
+ 
+ [[package]]
+@@ -1622,7 +1641,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
+ dependencies = [
+  "fastrand",
+- "phf_shared",
++ "phf_shared 0.14.0",
+ ]
+ 
+ [[package]]
+@@ -1632,12 +1651,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085"
+ dependencies = [
+  "phf_generator",
+- "phf_shared",
++ "phf_shared 0.14.0",
+  "proc-macro2",
+  "quote",
+  "syn 2.0.117",
+ ]
+ 
++[[package]]
++name = "phf_shared"
++version = "0.12.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
++dependencies = [
++ "siphasher",
++]
++
+ [[package]]
+ name = "phf_shared"
+ version = "0.14.0"
+@@ -1752,6 +1780,7 @@ dependencies = [
+  "async-trait",
+  "base64 0.23.1",
+  "chrono",
++ "chrono-tz",
+  "cookie_store 0.21.1",
+  "hkdf",
+  "hr-core",
+@@ -2549,7 +2578,7 @@ checksum = "ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6"
+ dependencies = [
+  "new_debug_unreachable",
+  "parking_lot",
+- "phf_shared",
++ "phf_shared 0.14.0",
+  "precomputed-hash",
+ ]
+ 
+@@ -2560,7 +2589,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "928dcdf75e47626b3617a976ec205d9f057584c371c1f23b782129268d0e6edc"
+ dependencies = [
+  "phf_generator",
+- "phf_shared",
++ "phf_shared 0.14.0",
+  "proc-macro2",
+  "quote",
+ ]
+@@ -3207,7 +3236,7 @@ version = "0.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7572660c8890448ba236b7376f27e389c6a7e1c70195622faced601f855c0ada"
+ dependencies = [
+- "phf",
++ "phf 0.14.0",
+  "phf_codegen",
+  "string_cache",
+  "string_cache_codegen",
+diff --git a/PROTOCOL.md b/PROTOCOL.md
+index 6e76056..47dc131 100644
+--- a/PROTOCOL.md
++++ b/PROTOCOL.md
+@@ -290,3 +290,18 @@ Self-service report names accepted by `reports show`:
+ ## Out of scope
+ 
+ shaon is a single-user self-service tool. Multi-user, manager, approver, roster, employee-directory, file-management, payment-deduction, regulation-exception, and yearly tax-form surfaces of Hilanet exist but are explicitly out of scope. They are not documented here. Adding them would require a project-scope change first; see [CONTRIBUTING.md](CONTRIBUTING.md).
++
++## Exact selected-day snapshots
++
++The exact reader retains all RowData fields from every selected-day block,
++deduplicating only equal full JSON values sharing an object ID. It validates
++user, employee, and local date using Asia/Jerusalem and matches entry, exit, symbol
++and comment as a complete DOM multiset. Distinct IDs with equal intervals remain
++distinct. DOM `rgi` is never an object identity. Unknown range records and malformed
++or duplicate delta keys fail closed. This path performs no attendance writes.
++
++Exact RowData decoding rejects duplicate object keys recursively and numbers outside the Node safe-integer magnitude before returning a snapshot. Decimal values use correctly rounded float parsing. Unknown record fields are retained.
++
++Exact RowData decoding rejects duplicate object keys recursively and numbers outside
++the JavaScript safe integer range before crossing into Node. Fractional values use
++round-trip floating point parsing. Unknown fields remain part of each full record.
+diff --git a/README.md b/README.md
+index 0ad0725..0f2fb47 100644
+--- a/README.md
++++ b/README.md
+@@ -263,3 +263,10 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
+ ## License
+ 
+ [MIT](LICENSE)
++
++Standalone integration build adds `shaon_update` for explicit-date partial writes and `SHAON_CONFIG_DIR` for private configuration. Omitted fields are preserved.
++
++`shaon_day_exact` is a read-only MCP tool returning complete selected-day RowData,
++independently reconciled with the DOM interval multiset. Unknown range shapes,
++missing fields, conflicting same-ID records, or mismatched employee/day fail closed.
++This reader does not enable additive writes.
+diff --git a/crates/provider-hilan/Cargo.toml b/crates/provider-hilan/Cargo.toml
+index 104507b..6c61175 100644
+--- a/crates/provider-hilan/Cargo.toml
++++ b/crates/provider-hilan/Cargo.toml
+@@ -14,6 +14,7 @@ anyhow.workspace = true
+ async-trait.workspace = true
+ base64.workspace = true
+ chrono.workspace = true
++chrono-tz = "0.10"
+ cookie_store.workspace = true
+ hr-core = { path = "../hr-core" }
+ hkdf.workspace = true
+@@ -26,7 +27,7 @@ reqwest_cookie_store.workspace = true
+ scraper.workspace = true
+ secrecy.workspace = true
+ serde.workspace = true
+-serde_json.workspace = true
++serde_json = { workspace = true, features = ["float_roundtrip"] }
+ sha2.workspace = true
+ tokio.workspace = true
+ toml.workspace = true
+diff --git a/crates/provider-hilan/src/attendance.rs b/crates/provider-hilan/src/attendance.rs
+index af3c0c7..48711b0 100644
+--- a/crates/provider-hilan/src/attendance.rs
++++ b/crates/provider-hilan/src/attendance.rs
+@@ -1,3 +1,7 @@
++pub mod additive;
++pub mod diagnostic;
++pub mod exact;
++pub mod type_update;
+ use std::collections::{btree_map::Entry, BTreeMap};
+ use std::sync::LazyLock;
+ 
+@@ -1266,6 +1270,63 @@ pub fn print_errors(cal: &MonthCalendar) {
+     }
+ }
+ 
++/// Read the actual selected day's detail form; never infer exit times from the month grid.
++pub async fn read_day(client: &mut HilanClient, date: NaiveDate) -> Result<CalendarDay> {
++    let url = calendar_page_url(client);
++    let (response, _) = load_calendar_submit_form(client, &url, date).await?;
++    parse_selected_day(&response, date)
++}
++
++fn parse_selected_day(response: &str, date: NaiveDate) -> Result<CalendarDay> {
++    let entries = crate::client::parse_aspx_delta(response);
++    let panels = entries
++        .iter()
++        .filter(|((kind, _), _)| kind == "updatePanel")
++        .map(|(_, value)| value.as_str())
++        .collect::<Vec<_>>()
++        .join("\n");
++    let document = Html::parse_document(if panels.is_empty() { response } else { &panels });
++    let rows = document
++        .select(&REPORT_DAY_ROW_SEL)
++        .filter(|row| parse_detail_row_date(row, date) == Some(date))
++        .collect::<Vec<_>>();
++    if rows.len() != 1 {
++        bail!("Selected day detail is missing or ambiguous");
++    }
++    let row = &rows[0];
++    for field in [FIELD_MANUAL_ENTRY, FIELD_MANUAL_EXIT] {
++        let inputs = row
++            .select(&INPUT_SEL)
++            .filter(|input| {
++                element_attr_contains(input, "name", field)
++                    || element_attr_contains(input, "id", field)
++            })
++            .count();
++        let cells = row
++            .select(&TABLE_CELL_SEL)
++            .filter(|cell| element_attr_contains(cell, "id", &format!("cellOf_{field}")))
++            .count();
++        if inputs > 1 || cells > 1 || (inputs == 0 && cells == 0) {
++            bail!("Selected day time fields are missing or ambiguous");
++        }
++    }
++    let mut day = blank_calendar_day(date);
++    day.entry_time = detail_input_value(row, FIELD_MANUAL_ENTRY)
++        .or_else(|| detail_cell_time(row, &format!("cellOf_{FIELD_MANUAL_ENTRY}")));
++    day.exit_time = detail_input_value(row, FIELD_MANUAL_EXIT)
++        .or_else(|| detail_cell_time(row, &format!("cellOf_{FIELD_MANUAL_EXIT}")));
++    day.attendance_type = detail_cell_text(row, &format!("cellOf_{FIELD_SYMBOL}"))
++        .or_else(|| detail_select_text(row, FIELD_SYMBOL));
++    day.total_hours = detail_cell_time(row, &format!("cellOf_{FIELD_MANUAL_TOTAL}"));
++    day.source =
++        if day.entry_time.is_some() || day.exit_time.is_some() || day.attendance_type.is_some() {
++            hr_core::AttendanceSource::UserReported
++        } else {
++            hr_core::AttendanceSource::Unreported
++        };
++    Ok(day)
++}
++
+ pub async fn submit_day(
+     client: &mut HilanClient,
+     submit: &AttendanceSubmit,
+@@ -2278,6 +2339,9 @@ fn blank_calendar_day(date: NaiveDate) -> CalendarDay {
+ }
+ 
+ fn dump_debug_html(label: &str, content: &str) {
++    if std::env::var_os("SHAON_CONFIG_DIR").is_some() {
++        return;
++    }
+     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+     if !ENABLED.get_or_init(|| std::env::var("SHAON_DUMP_HTML").is_ok()) {
+         return;
+@@ -2420,6 +2484,25 @@ mod tests {
+         assert!(!day.has_error);
+     }
+ 
++    #[test]
++    fn selected_day_requires_detail_but_accepts_explicitly_blank_fields() {
++        let date = NaiveDate::from_ymd_opt(2026, 4, 26).unwrap();
++        assert!(parse_selected_day("<table><td title=\"9:00\">26</td></table>", date).is_err());
++        let html = r#"<table><tr id="ctl00_mp_RG_Days_employee_row_0"><td id="cellOf_ReportDate_row_0" ov="26/04">26/04</td><td><input name="ManualEntry_EmployeeReports" value=""/></td><td><input name="ManualExit_EmployeeReports" value=""/></td></tr></table>"#;
++        let day = parse_selected_day(html, date).unwrap();
++        assert!(day.entry_time.is_none() && day.exit_time.is_none());
++        let ambiguous = html.replace(
++            "</tr>",
++            "<td><input name=\"ManualExit_EmployeeReports_second\" value=\"19:00\"/></td></tr>",
++        );
++        assert!(parse_selected_day(&ambiguous, date).is_err());
++        let delta = format!("{}|updatePanel|panel|{}|", html.chars().count(), html);
++        assert!(parse_selected_day(&delta, date)
++            .unwrap()
++            .exit_time
++            .is_none());
++    }
++
+     #[test]
+     fn selected_day_detail_row_enriches_visual_calendar_status() {
+         let html = r#"
+@@ -2466,6 +2549,10 @@ mod tests {
+         "#;
+         let month = NaiveDate::from_ymd_opt(2026, 4, 1).unwrap();
+ 
++        let detail =
++            parse_selected_day(html, NaiveDate::from_ymd_opt(2026, 4, 26).unwrap()).unwrap();
++        assert_eq!(detail.entry_time.as_deref(), Some("09:00"));
++        assert_eq!(detail.exit_time.as_deref(), Some("18:00"));
+         let days = parse_calendar_html(html, month).expect("parse selected day detail");
+         let day = days
+             .iter()
+diff --git a/crates/provider-hilan/src/attendance/additive.rs b/crates/provider-hilan/src/attendance/additive.rs
+new file mode 100644
+index 0000000..3e6af48
+--- /dev/null
++++ b/crates/provider-hilan/src/attendance/additive.rs
+@@ -0,0 +1,656 @@
++//! Single additive transport. Callers must durably fence and journal before entry.
++//! The local assistant journals and fences authenticated foreground requests before MCP dispatch.
++use super::*;
++use chrono::NaiveTime;
++use serde_json::{json, Value};
++
++#[derive(Debug, Clone)]
++pub struct Addition {
++    pub entry: String,
++    pub exit: String,
++    pub kind: String,
++    pub leave_kind: Option<String>,
++}
++
++fn validate(desired: &Addition) -> Result<()> {
++    let valid = |s: &str| -> bool {
++        s.len() == 5
++            && NaiveTime::parse_from_str(s, "%H:%M")
++                .is_ok_and(|t| t.format("%H:%M").to_string() == s)
++    };
++    let valid_times = match desired.leave_kind.as_deref() {
++        None => valid(&desired.entry) && valid(&desired.exit) && desired.exit >= desired.entry,
++        Some("sick" | "vacation") => desired.entry.is_empty() && desired.exit.is_empty(),
++        _ => false,
++    };
++    if !valid_times
++        || desired.kind.is_empty()
++        || desired.kind.len() > 32
++        || !desired.kind.bytes().all(|b| b.is_ascii_digit())
++    {
++        bail!("ADD requires explicit same-day entry, exit and numeric type");
++    }
++    Ok(())
++}
++const EMPTY_REPORT_ID: &str = "00000000-0000-0000-0000-000000000000";
++
++fn first_report_placeholder(snapshot: &Value) -> bool {
++    let Some(rows) = snapshot["rows"].as_array() else {
++        return false;
++    };
++    let mut active = rows.iter().filter(|row| row["IsReportDeleted"] == false);
++    active
++        .next()
++        .is_some_and(|row| row["ID"] == EMPTY_REPORT_ID && row["Symbol"].is_null())
++        && active.next().is_none()
++}
++
++fn validate_day(snapshot: &Value, desired: &Addition) -> Result<()> {
++    if snapshot["rows"].as_array().is_some_and(|rows| {
++        rows.iter()
++            .any(|row| row["IsReportDeleted"] == false && row["Symbol"].is_null())
++    }) && (desired.leave_kind.is_some() || !first_report_placeholder(snapshot))
++    {
++        bail!("ADD unavailable for an ambiguous blank employee report");
++    }
++    if desired.leave_kind.is_some()
++        && snapshot["intervals"]
++            .as_array()
++            .is_none_or(|i| !i.is_empty())
++    {
++        bail!("Whole-day leave requires empty active day");
++    }
++    Ok(())
++}
++fn exists(snapshot: &Value, desired: &Addition) -> bool {
++    snapshot["intervals"].as_array().is_some_and(|items| {
++        items.iter().any(|i| {
++            i["entry"] == desired.entry && i["exit"] == desired.exit && i["type"] == desired.kind
++        })
++    })
++}
++fn equivalent(a: &Value, b: &Value) -> bool {
++    let sorted = |v: &Value, key: &str| -> Option<Vec<String>> {
++        let mut items = v[key]
++            .as_array()?
++            .iter()
++            .map(Value::to_string)
++            .collect::<Vec<_>>();
++        items.sort();
++        Some(items)
++    };
++    a["identity"] == b["identity"]
++        && sorted(a, "rows").is_some()
++        && sorted(a, "rows") == sorted(b, "rows")
++        && sorted(a, "intervals").is_some()
++        && sorted(a, "intervals") == sorted(b, "intervals")
++}
++
++/// Fresh authenticated bootstrap + full exact-day selection, then one save only.
++/// An error after save starts is uncertain; the caller must read, never resend.
++/// `expected` is the full authoritative snapshot, not a partial interval list.
++pub async fn append(
++    client: &mut HilanClient,
++    date: NaiveDate,
++    expected: &Value,
++    desired: &Addition,
++) -> Result<Value> {
++    append_mode(client, date, expected, desired, false).await
++}
++
++pub async fn preflight(
++    client: &mut HilanClient,
++    date: NaiveDate,
++    expected: &Value,
++    desired: &Addition,
++) -> Result<Value> {
++    append_mode(client, date, expected, desired, true).await
++}
++
++async fn append_mode(
++    client: &mut HilanClient,
++    date: NaiveDate,
++    expected: &Value,
++    desired: &Addition,
++    preflight: bool,
++) -> Result<Value> {
++    validate(desired).context("add_pre_validation")?;
++    let identity = crate::api::bootstrap(client)
++        .await
++        .context("add_pre_bootstrap")?;
++    let url = calendar_page_url(client);
++    let (response, fields) = load_calendar_submit_form(client, &url, date)
++        .await
++        .context("add_pre_selection")?;
++    if fields.get("ctl00$mp$Strip$hCurrentItemId") != Some(&identity.user_id) {
++        bail!("add_pre_identity");
++    }
++    let fresh = super::exact::parse(&response, date, &identity.user_id, identity.employee_id)
++        .context("add_pre_snapshot")?;
++    if !equivalent(expected, &fresh) {
++        bail!("add_pre_stale");
++    }
++    validate_day(&fresh, desired).context("add_pre_validation")?;
++    if exists(&fresh, desired) {
++        return Ok(json!({"kind":"noop", "snapshot":fresh}));
++    }
++    let fields = build_fields(
++        &response,
++        fields,
++        date,
++        &identity.user_id,
++        identity.employee_id,
++        desired,
++        first_report_placeholder(&fresh),
++    )
++    .context("add_pre_fields")?;
++    if preflight {
++        return Ok(json!({"kind":"preflight", "phase":"before_save", "snapshot":fresh}));
++    }
++    let button = format!("{}$btnSave", day_field_prefix(&identity.user_id, date));
++    // This is the only attendance mutation in this module. Never call legacy replay,
++    // first-row, delete/conflict or replacement functions. Transport has no retries.
++    client
++        .post_aspx_async_write(&url, &fields, &[], "ctl00$ms", &button, false)
++        .await
++        .context("ADD uncertain after single save; reconcile without resending")
++        .context("add_post_save")?;
++    let after = super::exact::read(client, date)
++        .await
++        .context("ADD uncertain readback; reconcile without resending")
++        .context("add_post_readback")?;
++    if !verify(&fresh, &after, desired) {
++        bail!("add_post_verify");
++    }
++    Ok(json!({"kind":"appended", "snapshot":after}))
++}
++
++fn build_fields(
++    html: &str,
++    mut fields: BTreeMap<String, String>,
++    date: NaiveDate,
++    user: &str,
++    employee: u32,
++    desired: &Addition,
++    first_report: bool,
++) -> Result<BTreeMap<String, String>> {
++    validate(desired)?;
++    let prefix = day_field_prefix(user, date);
++    let dom_prefix = prefix.replace('$', "_");
++    let document = Html::parse_document(html);
++    let selector = Selector::parse("input[type=submit]").unwrap();
++    let button_name = format!("{prefix}$btnSave");
++    let buttons = document
++        .select(&selector)
++        .filter(|e| e.value().attr("name") == Some(button_name.as_str()))
++        .collect::<Vec<_>>();
++    if buttons.len() != 1 || buttons[0].value().attr("disabled").is_some() {
++        bail!("add_pre_save_control");
++    }
++    // Allocate only from complete DOM row names, never DOM GUID/object mapping.
++    let selector = Selector::parse("tr[id]").unwrap();
++    let start = format!("{dom_prefix}_EmployeeReports_row_0_");
++    let mut names = std::collections::BTreeSet::new();
++    for row in document.select(&selector) {
++        if let Some(suffix) = row
++            .value()
++            .attr("id")
++            .and_then(|id| id.strip_prefix(&start))
++        {
++            let n: usize = suffix.parse().context("add_pre_row_shape")?;
++            if n > 999 || suffix != n.to_string() || !names.insert(n) {
++                bail!("add_pre_row_shape");
++            }
++        }
++    }
++    if names.is_empty() || names.iter().copied().ne(0..names.len()) {
++        bail!("add_pre_row_shape");
++    }
++    if first_report && names.len() != 1 {
++        bail!("add_pre_row_shape");
++    }
++    let row = format!("row_0_{}", if first_report { 0 } else { names.len() });
++    let select = Selector::parse("select[name] option").unwrap();
++    if !document.select(&select).any(|o| {
++        let label = o.text().collect::<String>().trim().to_lowercase();
++        let kind_matches = match desired.leave_kind.as_deref() {
++            None => true,
++            Some("sick") => ["מחלה", "sick leave"].contains(&label.as_str()),
++            Some("vacation") => ["חופשה", "vacation"].contains(&label.as_str()),
++            _ => false,
++        };
++        kind_matches
++            && o.value().attr("value") == Some(desired.kind.as_str())
++            && o.value().attr("disabled").is_none()
++            && o.parent()
++                .and_then(scraper::ElementRef::wrap)
++                .is_some_and(|s| {
++                    s.value().attr("name").is_some_and(|n| {
++                        n.starts_with(&prefix)
++                            && n.contains("Symbol.SymbolId_EmployeeReports_row_0_")
++                    }) && s.value().attr("disabled").is_none()
++                })
++    }) {
++        bail!("add_pre_type");
++    }
++    // Require fresh ASP.NET state. Some selected-day forms omit H-XSRF-Token;
++    // preserve that absence and let the existing client apply its browser headers.
++    if !fields.contains_key("__VIEWSTATE") {
++        bail!("add_pre_form_state");
++    }
++    // A selected day must not carry any pre-existing dirty payload into our single save.
++    if fields
++        .iter()
++        .any(|(k, v)| k.ends_with("_reportsGrid_data") && !v.is_empty() && v != "[]")
++    {
++        bail!("add_pre_dirty");
++    }
++    let new_prefix = format!(
++        "ctl00$mp$RG$Days${user}${}${:02}",
++        date.year(),
++        date.month()
++    );
++    let editable = Selector::parse("input[name], select[name]").unwrap();
++    for (field, value) in [
++        ("ManualEntry", desired.entry.as_str()),
++        ("ManualExit", desired.exit.as_str()),
++        ("Comment", ""),
++        ("Symbol.SymbolId", desired.kind.as_str()),
++    ] {
++        let field = format!("{field}_EmployeeReports_{row}");
++        let key = if first_report {
++            // This row is already rendered by Hilan. Submit its real ASP.NET
++            // control names and the zero GUID carried by its RowData.
++            let key = format!("{prefix}$cellOf_{field}${field}");
++            let mut controls = document
++                .select(&editable)
++                .filter(|e| e.value().attr("name") == Some(key.as_str()));
++            let active = controls.next().is_some_and(|control| {
++                control.value().attr("readonly").is_none()
++                    && std::iter::once(control)
++                        .chain(control.ancestors().filter_map(scraper::ElementRef::wrap))
++                        .all(|e| {
++                            e.value().attr("disabled").is_none()
++                                && e.value().attr("aria-disabled") != Some("true")
++                        })
++            });
++            if !active || controls.next().is_some() || !fields.contains_key(&key) {
++                bail!("add_pre_fields");
++            }
++            key
++        } else {
++            format!("{new_prefix}${field}")
++        };
++        fields.insert(key, value.to_owned());
++    }
++    fields.insert(
++        format!("{dom_prefix}_cellOf_File_EmployeeReports_{row}_value"),
++        String::new(),
++    );
++    let object_id = first_report.then_some(EMPTY_REPORT_ID);
++    fields.insert(format!("{dom_prefix}_reportsGrid_data"),json!([{
++        "DirtyFields":{"ManualEntry":true,"ManualExit":true,"ManualTotal":true,"Comment":true,
++            "Symbol.SymbolId":true,"File":false,"EmployeeDeclaration":false,"CompensationRest":true,"CompletionToStandard":true},
++        "EmployeeId":employee,"IsRangeObject":false,"ReportDate":date.to_string(),
++        "RequestRowName":row,"ReportTypeName":"RG","ObjectId":object_id
++    }]).to_string());
++    fields.insert("ReportPageMode".into(), "2".into());
++    fields.insert(
++        "hiddenInputToUpdateATBuffer_CommonToolkitScripts".into(),
++        "1".into(),
++    );
++    fields.insert("__NextBtnState".into(), "false".into());
++    fields.insert("__PrevBtnState".into(), "false".into());
++    fields.insert(button_name, "שמירה".into());
++    Ok(fields)
++}
++fn verify(before: &Value, after: &Value, desired: &Addition) -> bool {
++    if before["identity"] != after["identity"] {
++        return false;
++    }
++    let (Some(old), Some(new)) = (before["rows"].as_array(), after["rows"].as_array()) else {
++        return false;
++    };
++    let first_report = first_report_placeholder(before);
++    if first_report && new.iter().any(|row| row["ID"] == EMPTY_REPORT_ID) {
++        return false;
++    }
++    let originals = old
++        .iter()
++        .filter(|row| !first_report || row["ID"] != EMPTY_REPORT_ID)
++        .collect::<Vec<_>>();
++    if new.len() != originals.len() + 1 || !originals.iter().all(|r| new.contains(r)) {
++        return false;
++    }
++    let added = new
++        .iter()
++        .filter(|r| !originals.iter().any(|o| o["ID"] == r["ID"]))
++        .collect::<Vec<_>>();
++    if added.len() != 1 || added[0]["IsReportDeleted"] != false {
++        return false;
++    }
++    let Ok(date) =
++        NaiveDate::parse_from_str(after["identity"]["date"].as_str().unwrap_or(""), "%Y-%m-%d")
++    else {
++        return false;
++    };
++    super::exact::interval(added[0], date).is_ok_and(|i| {
++        i["entry"] == desired.entry
++            && i["exit"] == desired.exit
++            && i["type"] == desired.kind
++            && i["comment"] == ""
++    })
++}
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use super::*;
++    fn desired() -> Addition {
++        Addition {
++            entry: "20:15".into(),
++            exit: "23:25".into(),
++            kind: "10".into(),
++            leave_kind: None,
++        }
++    }
++    fn date() -> NaiveDate {
++        NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
++    }
++    pub(crate) fn page() -> String {
++        format!("{}<input type='submit' name='ctl00$mp$RG_Days_123_2026_11$btnSave' value='save'><select name='ctl00$mp$RG_Days_123_2026_11$Symbol.SymbolId_EmployeeReports_row_0_0'><option value='10'>WFH</option></select>",super::super::exact::tests::page(vec![super::super::exact::tests::record("a")],1))
++    }
++    #[test]
++    fn actual_selected_row_form_builds_additive_fields_without_losing_existing_values() {
++        let fixture = include_str!("../../tests/fixtures/calendar/calendar-row0.html")
++            .replace("999999_2026_04", "123_2026_11");
++        let fixture = fixture.replace("name=\"ctl00$mp$RG_Days_123_2026_11$cellOf_ManualEntry_EmployeeReports_row_0_0$ManualEntry_EmployeeReports_row_0_0\"", "value=\"09:45\" name=\"ctl00$mp$RG_Days_123_2026_11$cellOf_ManualEntry_EmployeeReports_row_0_0$ManualEntry_EmployeeReports_row_0_0\"")
++            .replace("name=\"ctl00$mp$RG_Days_123_2026_11$cellOf_ManualExit_EmployeeReports_row_0_0$ManualExit_EmployeeReports_row_0_0\"", "value=\"17:20\" name=\"ctl00$mp$RG_Days_123_2026_11$cellOf_ManualExit_EmployeeReports_row_0_0$ManualExit_EmployeeReports_row_0_0\"")
++            .replace("</select>", "<option value='10'>WFH</option></select>");
++        let html = format!("<form id='aspnetForm'><input type='hidden' name='__VIEWSTATE' value='fresh-view'><table>{fixture}</table><input type='submit' name='ctl00$mp$RG_Days_123_2026_11$btnSave'></form>");
++        let original = crate::client::parse_aspx_form_fields(&html);
++        let entry = "ctl00$mp$RG_Days_123_2026_11$cellOf_ManualEntry_EmployeeReports_row_0_0$ManualEntry_EmployeeReports_row_0_0";
++        let exit = "ctl00$mp$RG_Days_123_2026_11$cellOf_ManualExit_EmployeeReports_row_0_0$ManualExit_EmployeeReports_row_0_0";
++        let kind = "ctl00$mp$RG_Days_123_2026_11$cellOf_Symbol.SymbolId_EmployeeReports_row_0_0$Symbol.SymbolId_EmployeeReports_row_0_0";
++        assert_eq!(original[entry], "09:45");
++        assert_eq!(original[exit], "17:20");
++        assert_eq!(original[kind], "0");
++        let desired = Addition {
++            entry: "17:50".into(),
++            exit: "19:33".into(),
++            kind: "10".into(),
++            leave_kind: None,
++        };
++        let fields = build_fields(
++            &html,
++            original.clone(),
++            NaiveDate::from_ymd_opt(2026, 11, 17).unwrap(),
++            "123",
++            27,
++            &desired,
++            false,
++        )
++        .unwrap();
++        assert!(original.len() >= 5);
++        assert!(!fields.contains_key("H-XSRF-Token"));
++        assert_eq!(fields["__VIEWSTATE"], "fresh-view");
++        for (k, v) in original {
++            assert_eq!(fields.get(&k), Some(&v));
++        }
++        assert_eq!(
++            fields["ctl00$mp$RG$Days$123$2026$11$ManualEntry_EmployeeReports_row_0_1"],
++            "17:50"
++        );
++        assert_eq!(
++            fields["ctl00$mp$RG$Days$123$2026$11$ManualExit_EmployeeReports_row_0_1"],
++            "19:33"
++        );
++        assert_eq!(
++            fields["ctl00$mp$RG$Days$123$2026$11$Symbol.SymbolId_EmployeeReports_row_0_1"],
++            "10"
++        );
++    }
++
++    fn fields() -> BTreeMap<String, String> {
++        BTreeMap::from([
++            ("H-XSRF-Token".into(), "fresh".into()),
++            ("__VIEWSTATE".into(), "fresh-view".into()),
++        ])
++    }
++    #[test]
++    fn first_report_uses_the_editable_placeholder_controls_and_zero_identity() {
++        let prefix = "ctl00$mp$RG_Days_123_2026_11";
++        let entry = format!("{prefix}$cellOf_ManualEntry_EmployeeReports_row_0_0$ManualEntry_EmployeeReports_row_0_0");
++        let exit = format!(
++            "{prefix}$cellOf_ManualExit_EmployeeReports_row_0_0$ManualExit_EmployeeReports_row_0_0"
++        );
++        let comment = format!(
++            "{prefix}$cellOf_Comment_EmployeeReports_row_0_0$Comment_EmployeeReports_row_0_0"
++        );
++        let kind = format!("{prefix}$cellOf_Symbol.SymbolId_EmployeeReports_row_0_0$Symbol.SymbolId_EmployeeReports_row_0_0");
++        let html = format!("<form><input type='submit' name='{prefix}$btnSave'><table><tr id='ctl00_mp_RG_Days_123_2026_11_EmployeeReports_row_0_0'><td><input name='{entry}' value=''><input name='{exit}' value=''><input name='{comment}' value=''><select name='{kind}'><option value='10'>WFH</option></select></td></tr></table></form>");
++        let mut original = fields();
++        for key in [&entry, &exit, &comment, &kind] {
++            original.insert(key.clone(), String::new());
++        }
++        let placeholder = json!({"ID":EMPTY_REPORT_ID,"IsReportDeleted":false});
++        let before = json!({"rows":[placeholder],"intervals":[{"type":"","entry":"","exit":"","comment":""}]});
++        assert!(validate_day(&before, &desired()).is_ok());
++        let mut leave = desired();
++        leave.leave_kind = Some("vacation".into());
++        assert!(validate_day(&before, &leave).is_err());
++        let payload =
++            build_fields(&html, original.clone(), date(), "123", 27, &desired(), true).unwrap();
++        assert_eq!(payload[&entry], desired().entry);
++        assert_eq!(payload[&exit], desired().exit);
++        assert_eq!(payload[&kind], desired().kind);
++        let dirty: Value =
++            serde_json::from_str(&payload["ctl00_mp_RG_Days_123_2026_11_reportsGrid_data"])
++                .unwrap();
++        assert_eq!(dirty[0]["ObjectId"], EMPTY_REPORT_ID);
++        assert_eq!(dirty[0]["RequestRowName"], "row_0_0");
++        assert!(build_fields(
++            &html.replace(
++                &format!("name='{entry}'"),
++                &format!("readonly name='{entry}'")
++            ),
++            original,
++            date(),
++            "123",
++            27,
++            &desired(),
++            true
++        )
++        .is_err());
++        let mut saved = super::super::exact::tests::record("new");
++        saved["ManualEntry"] = json!("/Date(1794766500000)/");
++        saved["ManualExit"] = json!("/Date(1794777900000)/");
++        saved["Symbol"]["First"] = json!("10");
++        let mut before = before;
++        before["identity"] = json!({"date":"2026-11-15","user":"123","employee":27});
++        let mut after = before.clone();
++        after["rows"] = json!([saved]);
++        assert!(verify(&before, &after, &desired()));
++        after["rows"][0]["ID"] = json!(EMPTY_REPORT_ID);
++        assert!(!verify(&before, &after, &desired()));
++    }
++
++    #[test]
++    fn blank_employee_report_cannot_be_a_write_precondition() {
++        let blank = json!({"rows":[{"IsReportDeleted":false}]});
++        assert!(validate_day(&blank, &desired()).is_err());
++        let regular = json!({"rows":[{"IsReportDeleted":false,"Symbol":{"First":"0"}}]});
++        assert!(validate_day(&regular, &desired()).is_ok());
++        let deleted = json!({"rows":[{"IsReportDeleted":true}]});
++        assert!(validate_day(&deleted, &desired()).is_ok());
++    }
++    #[test]
++    fn whole_day_leave_is_explicit_empty_and_exact_live_type() {
++        let mut leave = Addition {
++            entry: String::new(),
++            exit: String::new(),
++            kind: "483".into(),
++            leave_kind: Some("sick".into()),
++        };
++        assert!(validate(&leave).is_ok());
++        assert!(validate_day(&json!({"intervals":[]}), &leave).is_ok());
++        assert!(validate_day(&json!({"intervals":[{}]}), &leave).is_err());
++        let html = page().replace(
++            "<option value='10'>WFH</option>",
++            "<option value='483'>מחלה</option>",
++        );
++        let result = build_fields(&html, fields(), date(), "123", 27, &leave, false).unwrap();
++        assert_eq!(
++            result["ctl00$mp$RG$Days$123$2026$11$ManualEntry_EmployeeReports_row_0_1"],
++            ""
++        );
++        assert_eq!(
++            result["ctl00$mp$RG$Days$123$2026$11$Symbol.SymbolId_EmployeeReports_row_0_1"],
++            "483"
++        );
++        assert!(build_fields(
++            &html.replace(">מחלה<", ">חופשה<"),
++            fields(),
++            date(),
++            "123",
++            27,
++            &leave,
++            false
++        )
++        .is_err());
++        leave.leave_kind = None;
++        assert!(validate(&leave).is_err());
++        leave.leave_kind = Some("sick".into());
++        leave.entry = "09:00".into();
++        assert!(validate(&leave).is_err());
++        leave.entry.clear();
++        leave.leave_kind = Some("unknown".into());
++        assert!(validate(&leave).is_err());
++    }
++    #[test]
++    fn unchanged_numeric_snapshot_survives_real_node_roundtrip() {
++        use std::io::Write;
++        use std::process::{Command, Stdio};
++        let mut row = super::super::exact::tests::record("a");
++        row["Unknown"] = serde_json::from_str(
++            r#"{"integral":1.0,"exponent":1e3,"negativeZero":-0.0,"nested":[-2.0,1.2345678901234567],"max":9007199254740991}"#,
++        ).unwrap();
++        let page = super::super::exact::tests::page(vec![row], 1);
++        let fresh = super::super::exact::parse(&page, date(), "123", 27).unwrap();
++        let mut node = Command::new("node")
++            .args(["-e", "let s=''; process.stdin.on('data',c=>s+=c); process.stdin.on('end',()=>process.stdout.write(JSON.stringify(JSON.parse(s))));"])
++            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
++        node.stdin
++            .take()
++            .unwrap()
++            .write_all(fresh.to_string().as_bytes())
++            .unwrap();
++        let output = node.wait_with_output().unwrap();
++        assert!(output.status.success());
++        let expected: Value = serde_json::from_slice(&output.stdout).unwrap();
++        assert!(
++            equivalent(&expected, &fresh),
++            "unchanged Node snapshot rejected as stale"
++        );
++        let mut changed = expected;
++        changed["rows"][0]["Unknown"]["integral"] = json!(2);
++        assert!(!equivalent(&changed, &fresh));
++    }
++    #[test]
++    fn snapshot_row_order_is_not_object_identity() {
++        let records = vec![
++            super::super::exact::tests::record("B"),
++            super::super::exact::tests::record("a"),
++        ];
++        let page = super::super::exact::tests::page(records, 2);
++        let fresh = super::super::exact::parse(&page, date(), "123", 27).unwrap();
++        let mut reordered = fresh.clone();
++        reordered["rows"].as_array_mut().unwrap().reverse();
++        assert!(equivalent(&reordered, &fresh));
++        // Multiplicity and every field remain strict even though order does not.
++        reordered["rows"]
++            .as_array_mut()
++            .unwrap()
++            .push(fresh["rows"][0].clone());
++        assert!(!equivalent(&reordered, &fresh));
++    }
++    #[test]
++    fn append_new_null_identity_complete_dirty_and_no_old_changes() {
++        let original = fields();
++        let f = build_fields(
++            &page(),
++            original.clone(),
++            date(),
++            "123",
++            27,
++            &desired(),
++            false,
++        )
++        .unwrap();
++        for (k, v) in original {
++            assert_eq!(f[&k], v);
++        }
++        let dirty: Value =
++            serde_json::from_str(&f["ctl00_mp_RG_Days_123_2026_11_reportsGrid_data"]).unwrap();
++        assert_eq!(dirty.as_array().unwrap().len(), 1);
++        assert!(dirty[0]["ObjectId"].is_null());
++        assert_eq!(dirty[0]["RequestRowName"], "row_0_1");
++        assert_eq!(dirty[0]["DirtyFields"]["ManualTotal"], true);
++        assert_eq!(dirty[0]["DirtyFields"].as_object().unwrap().len(), 9);
++        assert_eq!(
++            f["ctl00$mp$RG$Days$123$2026$11$ManualEntry_EmployeeReports_row_0_1"],
++            "20:15"
++        );
++        assert_eq!(
++            f["ctl00_mp_RG_Days_123_2026_11_cellOf_File_EmployeeReports_row_0_1_value"],
++            ""
++        );
++        assert!(!f
++            .keys()
++            .any(|k| k.contains("Delete") || k.contains("row_0_0")));
++    }
++    #[test]
++    fn append_rejects_unsupported_controls_pending_changes_and_invented_hours() {
++        for p in [
++            page().replace("row_0_0' rgi", "row_0_2' rgi"),
++            page().replace("value='10'", "value='11'"),
++            page().replace("type='submit'", "type='submit' disabled"),
++        ] {
++            assert!(build_fields(&p, fields(), date(), "123", 27, &desired(), false).is_err());
++        }
++        let mut f = fields();
++        f.remove("__VIEWSTATE");
++        assert!(build_fields(&page(), f, date(), "123", 27, &desired(), false).is_err());
++        let mut f = fields();
++        f.insert("other_reportsGrid_data".into(), "[{}]".into());
++        assert!(build_fields(&page(), f, date(), "123", 27, &desired(), false).is_err());
++        let mut d = desired();
++        d.entry = "".into();
++        assert!(validate(&d).is_err());
++        d.entry = "23:30".into();
++        assert!(validate(&d).is_err());
++    }
++    #[test]
++    fn append_preserves_full_unknown_deleted_and_duplicate_tuples() {
++        let record = super::super::exact::tests::record;
++        let a = record("a");
++        let mut deleted = record("deleted");
++        deleted["IsReportDeleted"] = json!(true);
++        let identity = json!({"date":"2026-11-15","user":"123","employee":27});
++        let before = json!({"identity":identity,"rows":[a,record("b"),deleted]});
++        let mut added = record("new");
++        added["ManualEntry"] = json!("/Date(1794766500000)/");
++        added["ManualExit"] = json!("/Date(1794777900000)/");
++        added["Symbol"]["First"] = json!("10");
++        let mut after = before.clone();
++        after["rows"].as_array_mut().unwrap().push(added);
++        assert!(verify(&before, &after, &desired()));
++        let mut changed = after.clone();
++        changed["rows"][0]["Unknown"] = json!(null);
++        assert!(!verify(&before, &changed, &desired()));
++        let mut changed = after.clone();
++        changed["rows"].as_array_mut().unwrap().remove(2);
++        assert!(!verify(&before, &changed, &desired()));
++        after["rows"][3]["ID"] = json!("a");
++        assert!(!verify(&before, &after, &desired()));
++    }
++}
+diff --git a/crates/provider-hilan/src/attendance/diagnostic.rs b/crates/provider-hilan/src/attendance/diagnostic.rs
+new file mode 100644
+index 0000000..9424c24
+--- /dev/null
++++ b/crates/provider-hilan/src/attendance/diagnostic.rs
+@@ -0,0 +1,749 @@
++//! Bounded selected-day evidence. Never returns HTML, scripts, hidden form state or URLs.
++use super::*;
++use serde_json::{json, Value};
++
++pub async fn read(client: &mut HilanClient, date: NaiveDate) -> Result<Value> {
++    let identity = crate::api::bootstrap(client)
++        .await
++        .context("diagnostic_bootstrap")?;
++    let (response, fields) = load_calendar_submit_form(client, &calendar_page_url(client), date)
++        .await
++        .context("diagnostic_selection")?;
++    if fields.get("ctl00$mp$Strip$hCurrentItemId") != Some(&identity.user_id) {
++        bail!("diagnostic_parse");
++    }
++    let mut result = parse(&response, date, &identity.user_id, identity.employee_id)
++        .context("diagnostic_parse")?;
++    result["form_state"] = form_state_evidence(&fields);
++    // Only static same-origin JS paths, no query values or arbitrary page requests.
++    let page = client
++        .get_text(&calendar_page_url(client))
++        .await
++        .context("diagnostic_asset_page")?;
++    if page.len() > 2_000_000 {
++        bail!("diagnostic_bounds");
++    }
++    let paths: Vec<String> = Html::parse_document(&page)
++        .select(&selector("script[src]"))
++        .filter_map(|s| s.value().attr("src"))
++        .filter_map(|s| static_asset_path(s, &client.base_url))
++        .collect::<std::collections::BTreeSet<_>>()
++        .into_iter()
++        .collect();
++    result["static_asset_candidates"] = json!(paths.len());
++    result["static_asset_coverage_complete"] = json!(paths.len() <= 8);
++    let mut assets = Vec::new();
++    for path in paths.into_iter().take(8) {
++        let body = client
++            .get_text(&format!("{}{}", client.base_url, path))
++            .await
++            .context("diagnostic_asset_fetch")?;
++        if body.len() > 1_000_000 {
++            bail!("diagnostic_bounds");
++        }
++        // HTML/login pages and dynamic payloads are never emitted.
++        if body.trim_start().starts_with('<') {
++            bail!("diagnostic_asset_fetch");
++        }
++        assets.push(asset_evidence(&body, true));
++    }
++    result["static_assets"] = json!(assets);
++    Ok(result)
++}
++
++fn form_state_evidence(fields: &BTreeMap<String, String>) -> Value {
++    json!({"xsrf_present": fields.contains_key("H-XSRF-Token"),
++        "viewstate_present": fields.contains_key("__VIEWSTATE")})
++}
++
++fn static_asset_path(source: &str, origin: &str) -> Option<String> {
++    // Drop cache query values; never emit or replay a page-provided token.
++    let source = source
++        .strip_prefix(origin)
++        .unwrap_or(source)
++        .split(['?', '#'])
++        .next()?;
++    if source.contains(':')
++        || source.starts_with("//")
++        || !source.ends_with(".js")
++        || !source
++            .bytes()
++            .all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b))
++    {
++        return None;
++    }
++    let path = if source.starts_with('/') {
++        source.to_string()
++    } else {
++        format!("/Hilannetv2/Attendance/{source}")
++    };
++    let mut parts = vec![];
++    for part in path.split('/') {
++        match part {
++            "" | "." => {}
++            ".." => {
++                parts.pop()?;
++            }
++            _ => parts.push(part),
++        }
++    }
++    let path = format!("/{}", parts.join("/"));
++    if path.starts_with("/Hilannetv2/") {
++        Some(path)
++    } else {
++        None
++    }
++}
++
++fn bounded(value: &str, limit: usize) -> Result<String> {
++    if value.chars().count() > limit || value.chars().any(|c| c.is_control()) {
++        bail!("Diagnostic field exceeds safe bounds");
++    }
++    Ok(value.to_string())
++}
++fn selector(value: &str) -> Selector {
++    Selector::parse(value).expect("static selector")
++}
++fn spanning_date_cell<'a>(row: ElementRef<'a>, prefix: &str) -> Option<ElementRef<'a>> {
++    // On system-filled days Hilan puts the date cell in the preceding system row,
++    // spanning that row and the employee report row.
++    let previous = row.prev_siblings().find_map(ElementRef::wrap)?;
++    if previous.value().name() != "tr" || previous.value().attr("id").is_some() {
++        return None;
++    }
++    let mut cells = previous
++        .child_elements()
++        .filter(|cell| REPORT_DATE_CELL_SEL.matches(cell));
++    let cell = cells.next()?;
++    let expected_id = format!("{prefix}_cellOf_ReportDate_row_0");
++    (cells.next().is_none()
++        && cell.value().attr("id") == Some(expected_id.as_str())
++        && cell.value().attr("rowspan") == Some("2"))
++    .then_some(cell)
++}
++
++pub(super) fn parse(response: &str, date: NaiveDate, user: &str, employee: u32) -> Result<Value> {
++    if response.len() > 2_000_000 || user.is_empty() || !user.bytes().all(|b| b.is_ascii_digit()) {
++        bail!("Diagnostic input exceeds bounds or invalid identity");
++    }
++    let entries = crate::client::parse_aspx_delta(response);
++    let panels = entries
++        .iter()
++        .filter(|((kind, _), _)| kind == "updatePanel")
++        .map(|(_, value)| value.as_str())
++        .collect::<Vec<_>>()
++        .join("\n");
++    let document = Html::parse_document(if panels.is_empty() { response } else { &panels });
++    let rows = document.select(&REPORT_DAY_ROW_SEL).collect::<Vec<_>>();
++    if rows.len() != 1 {
++        bail!("Diagnostic selected day missing or ambiguous");
++    }
++    let row = rows[0];
++    let prefix = format!(
++        "ctl00_mp_RG_Days_{}_{:04}_{:02}",
++        user,
++        date.year(),
++        date.month()
++    );
++    if row.value().attr("id") != Some(format!("{prefix}_row_0").as_str()) {
++        bail!("Diagnostic selected employee/month mismatch");
++    }
++    let dates = row.select(&REPORT_DATE_CELL_SEL).collect::<Vec<_>>();
++    let expected = date.format("%d/%m").to_string();
++    let date_cell = match dates.as_slice() {
++        [only] => Some(*only),
++        [] => spanning_date_cell(row, &prefix),
++        _ => None,
++    };
++    if date_cell
++        .and_then(|cell| cell.value().attr("ov"))
++        .and_then(|value| value.split_whitespace().next())
++        != Some(expected.as_str())
++    {
++        bail!("Diagnostic selected date mismatch");
++    }
++    let mut intervals = Vec::new();
++    let mut seen = std::collections::BTreeSet::new();
++    for interval in row.select(&selector("tr[id*='_EmployeeReports_row_']")) {
++        // Attachment tables contain row ids embedding their owning report id.
++        // Only report rows directly beneath the selected day are intervals.
++        if interval
++            .ancestors()
++            .filter_map(ElementRef::wrap)
++            .any(|ancestor| {
++                ancestor != row
++                    && ancestor.value().name() == "tr"
++                    && ancestor
++                        .value()
++                        .attr("id")
++                        .is_some_and(|id| id.contains("_EmployeeReports_row_"))
++            })
++        {
++            continue;
++        }
++        let id = interval.value().attr("id").unwrap_or("");
++        let suffix = id.strip_prefix(&format!("{prefix}_EmployeeReports_row_0_"));
++        if !suffix.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
++            || !seen.insert(id)
++        {
++            bail!("Diagnostic interval identity mismatch or duplicate");
++        }
++        let mut values = serde_json::Map::new();
++        for (label, field) in [
++            ("entry", FIELD_MANUAL_ENTRY),
++            ("exit", FIELD_MANUAL_EXIT),
++            ("comment", FIELD_COMMENT),
++        ] {
++            let (value, source) =
++                observed_value(interval, field, if label == "comment" { 512 } else { 5 })?;
++            if label != "comment"
++                && value
++                    .as_ref()
++                    .is_some_and(|v| !v.is_empty() && !is_time_pattern(v))
++            {
++                bail!("Diagnostic malformed time");
++            }
++            values.insert(label.into(), json!(value));
++            values.insert(format!("{label}_source"), json!(source));
++        }
++        let selects = interval
++            .select(&selector("select[name*='Symbol.SymbolId_EmployeeReports']"))
++            .collect::<Vec<_>>();
++        if selects.len() > 1 {
++            bail!("Diagnostic ambiguous attendance type");
++        }
++        let (code, label, type_source) = if let Some(select) = selects.first() {
++            let options = select.select(&selector("option")).collect::<Vec<_>>();
++            let selected = options
++                .iter()
++                .filter(|o| o.value().attr("selected").is_some())
++                .collect::<Vec<_>>();
++            if selected.len() > 1 {
++                bail!("Diagnostic ambiguous selected type");
++            }
++            let choice = selected.first().copied().or_else(|| options.first());
++            (
++                choice
++                    .and_then(|o| o.value().attr("value"))
++                    .map(|v| bounded(v, 32))
++                    .transpose()?,
++                choice
++                    .map(|o| bounded(o.text().collect::<String>().trim(), 128))
++                    .transpose()?,
++                "select",
++            )
++        } else {
++            let cells = interval
++                .select(&selector(
++                    "td[id*='cellOf_Symbol.SymbolId_EmployeeReports']",
++                ))
++                .collect::<Vec<_>>();
++            if cells.len() > 1 {
++                bail!("Diagnostic ambiguous type cell");
++            }
++            (
++                cells
++                    .first()
++                    .and_then(|c| c.value().attr("ov"))
++                    .map(|v| bounded(v, 32))
++                    .transpose()?,
++                cells
++                    .first()
++                    .map(|c| bounded(c.text().collect::<String>().trim(), 128))
++                    .transpose()?,
++                if cells.is_empty() { "missing" } else { "cell" },
++            )
++        };
++        values.insert("type_source".into(), json!(type_source));
++        values.insert("dom_id".into(), json!(bounded(id, 256)?));
++        // No RowData-to-DOM positional or symbol fallback. Object identity remains unknown.
++        values.insert("object_id".into(), Value::Null);
++        values.insert("type_code".into(), json!(code));
++        values.insert("type_label".into(), json!(label));
++        intervals.push(Value::Object(values));
++        if intervals.len() > 32 {
++            bail!("Diagnostic interval limit");
++        }
++    }
++    let mut controls = Vec::new();
++    for control in row.select(&selector("[id*='SysColumn_Insert']")) {
++        if control
++            .select(&selector("[id*='SysColumn_Insert']"))
++            .next()
++            .is_some()
++        {
++            continue;
++        }
++        let targets = std::iter::once(control)
++            .chain(control.select(&selector("[onclick]")))
++            .filter(|c| {
++                c.value().attr("onclick").is_some_and(|s| {
++                    s.split(';').next().map(str::trim) == Some("doControlClick(event,this)")
++                })
++            })
++            .collect::<Vec<_>>();
++        let disabled = if targets.len() == 1 {
++            Some(
++                std::iter::once(targets[0])
++                    .chain(targets[0].ancestors().filter_map(ElementRef::wrap))
++                    .any(|e| {
++                        e.value().attr("disabled").is_some()
++                            || e.value().attr("aria-disabled") == Some("true")
++                    }),
++            )
++        } else {
++            None
++        };
++        controls.push(json!({"id": bounded(control.value().attr("id").unwrap_or(""),256)?,
++            "disabled":disabled,"enabled_state":match disabled {Some(true)=>"dom_disabled",Some(false)=>"dom_not_disabled",None=>"unknown"},
++            "click_target_count":targets.len(), "handler_is_do_control_click":!targets.is_empty(),
++            "site_enabled_verified":false}));
++        if controls.len() > 8 {
++            bail!("Diagnostic insert control limit");
++        }
++    }
++    let mut assets = Vec::new();
++    for script in document.select(&selector("script")).take(64) {
++        let source = script.value().attr("src").unwrap_or("");
++        let mut evidence = asset_evidence(&script.text().collect::<String>(), false);
++        evidence["external"] = json!(!source.is_empty());
++        assets.push(evidence);
++    }
++    for ((kind, _), body) in entries
++        .iter()
++        .filter(|((kind, _), _)| kind == "scriptBlock" || kind == "scriptStartupBlock")
++        .take(32)
++    {
++        let mut evidence = asset_evidence(body, false);
++        evidence["delta_kind"] = json!(kind);
++        assets.push(evidence);
++    }
++    Ok(
++        json!({"date": date.to_string(), "user_id": user, "employee_id": employee,
++        "date_spans_system_row": dates.is_empty(),
++        "intervals": intervals, "insert_controls": controls, "page_assets": assets,
++        "append_supported": null, "object_identity_mapping_verified": false}),
++    )
++}
++
++// Absent fields are explicit, never interpreted as a blank stored interval.
++fn observed_value(
++    interval: ElementRef<'_>,
++    field: &str,
++    limit: usize,
++) -> Result<(Option<String>, &'static str)> {
++    let inputs = interval
++        .select(&INPUT_SEL)
++        .filter(|i| {
++            element_attr_contains(i, "name", field) || element_attr_contains(i, "id", field)
++        })
++        .collect::<Vec<_>>();
++    if inputs.len() > 1 {
++        bail!("Diagnostic ambiguous interval field");
++    }
++    if let Some(input) = inputs.first() {
++        return Ok((
++            Some(bounded(input.value().attr("value").unwrap_or(""), limit)?),
++            "input",
++        ));
++    }
++    let fragment = format!("cellOf_{field}");
++    let cells = interval
++        .select(&selector("td"))
++        .filter(|c| element_attr_contains(c, "id", &fragment))
++        .collect::<Vec<_>>();
++    if cells.len() > 1 {
++        bail!("Diagnostic ambiguous interval cell");
++    }
++    if let Some(cell) = cells.first() {
++        if let Some(value) = cell.value().attr("ov") {
++            return Ok((Some(bounded(value.trim(), limit)?), "cell_ov"));
++        }
++        return Ok((
++            Some(bounded(cell.text().collect::<String>().trim(), limit)?),
++            "cell_text",
++        ));
++    }
++    Ok((None, "missing"))
++}
++
++// Output is composed ONLY of fixed vocabulary and punctuation, never arbitrary
++// identifiers, string literals, numeric literals, comments, URLs or source text.
++// This is lexical evidence, not a JS interpreter or a proof of insert semantics.
++fn protocol_shape(body: &str) -> Vec<String> {
++    const WORDS: &[&str] = &[
++        "function",
++        "return",
++        "if",
++        "else",
++        "var",
++        "let",
++        "const",
++        "new",
++        "this",
++        "event",
++        "true",
++        "false",
++        "null",
++        "doControlClick",
++        "SysColumn_Insert",
++        "RequestRowName",
++        "DirtyFields",
++        "RowData",
++        "HReportsGridRowBehavior",
++        "getAttribute",
++        "setAttribute",
++        "parentNode",
++        "id",
++        "name",
++        "value",
++        "target",
++        "srcElement",
++        "__doPostBack",
++        "__EVENTTARGET",
++        "__EVENTARGUMENT",
++        "Insert",
++        "insert",
++        "Add",
++        "add",
++        "New",
++        "push",
++        "split",
++        "indexOf",
++        "replace",
++        "substr",
++        "substring",
++        "length",
++        "getElementById",
++        "document",
++        "window",
++        "click",
++        "disabled",
++    ];
++    // Templates may nest JS inside literals. Refuse shape extraction entirely.
++    if body.contains('`') || body.len() > 1_000_000 {
++        return vec![];
++    }
++    let b = body.as_bytes();
++    let mut i = 0;
++    let mut tokens: Vec<String> = vec![];
++    while i < b.len() && tokens.len() < 100_000 {
++        let c = b[i];
++        if c.is_ascii_whitespace() {
++            i += 1;
++            continue;
++        }
++        if c == b'/' {
++            // Comments/regex/division are opaque. A division can redact more code,
++            // which loses evidence safely rather than releasing unknown text.
++            if b.get(i + 1) == Some(&b'/') {
++                while i < b.len() && b[i] != b'\n' {
++                    i += 1;
++                }
++                continue;
++            }
++            if b.get(i + 1) == Some(&b'*') {
++                i += 2;
++                while i + 1 < b.len() && &b[i..i + 2] != b"*/" {
++                    i += 1;
++                }
++                i = (i + 2).min(b.len());
++                continue;
++            }
++            i += 1;
++            let mut class = false;
++            while i < b.len() {
++                if b[i] == b'\\' {
++                    i = (i + 2).min(b.len());
++                    continue;
++                }
++                if b[i] == b'[' {
++                    class = true;
++                }
++                if b[i] == b']' {
++                    class = false;
++                }
++                if b[i] == b'/' && !class {
++                    i += 1;
++                    break;
++                }
++                i += 1;
++            }
++            while i < b.len() && b[i].is_ascii_alphabetic() {
++                i += 1;
++            }
++            tokens.push("_".into());
++            continue;
++        }
++        if c == b'\'' || c == b'"' {
++            let quote = c;
++            i += 1;
++            let start = i;
++            let mut escaped = false;
++            while i < b.len() && b[i] != quote {
++                if b[i] == b'\\' {
++                    escaped = true;
++                    i = (i + 2).min(b.len());
++                } else {
++                    i += 1;
++                }
++            }
++            let literal = body.get(start..i).unwrap_or("");
++            i = (i + 1).min(b.len());
++            tokens.push(if !escaped && WORDS.contains(&literal) {
++                format!("'{literal}'")
++            } else {
++                "_".into()
++            });
++            continue;
++        }
++        if c.is_ascii_alphabetic() || c == b'_' || c == b'$' || c >= 128 || c == b'\\' {
++            let start = i;
++            i += 1;
++            while i < b.len()
++                && (b[i].is_ascii_alphanumeric() || b"_$\\".contains(&b[i]) || b[i] >= 128)
++            {
++                i += 1;
++            }
++            let word = body.get(start..i).unwrap_or("");
++            tokens.push(if WORDS.contains(&word) {
++                word.into()
++            } else {
++                "_".into()
++            });
++            continue;
++        }
++        if c.is_ascii_digit() {
++            while i < b.len() && (b[i].is_ascii_alphanumeric() || b"._".contains(&b[i])) {
++                i += 1;
++            }
++            tokens.push("_".into());
++            continue;
++        }
++        if b"{}[]().,;:=!?+*-&|<>%".contains(&c) {
++            tokens.push((c as char).to_string());
++        }
++        i += 1;
++    }
++    // Bounded token windows anchored to recognized insert/protocol identifiers.
++    let mut windows = vec![];
++    let mut end = 0;
++    for (at, t) in tokens.iter().enumerate() {
++        if ![
++            "doControlClick",
++            "SysColumn_Insert",
++            "'SysColumn_Insert'",
++            "RequestRowName",
++            "DirtyFields",
++            "HReportsGridRowBehavior",
++        ]
++        .contains(&t.as_str())
++            || at < end
++        {
++            continue;
++        }
++        let start = at.saturating_sub(24);
++        end = (at + 160).min(tokens.len());
++        windows.push(tokens[start..end].join(" "));
++        if windows.len() == 8 {
++            break;
++        }
++    }
++    windows
++}
++fn asset_evidence(body: &str, shape: bool) -> Value {
++    use sha2::{Digest, Sha256};
++    let vocabulary = [
++        "doControlClick",
++        "SysColumn_Insert",
++        "RequestRowName",
++        "DirtyFields",
++        "RowData",
++        "HReportsGridRowBehavior",
++    ];
++    json!({"sha256":format!("{:x}",Sha256::digest(body.as_bytes())),
++        "tokens":vocabulary.iter().filter(|t|body.contains(**t)).collect::<Vec<_>>(),
++        "lexical_protocol_windows":if shape {protocol_shape(body)} else {vec![]},
++        "protocol_verified":false})
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn page() -> String {
++        r#"<table><tr id="ctl00_mp_RG_Days_123_2026_11_row_0"><td id="cellOf_ReportDate_row_0" ov="15/11">15/11</td><td><button id="SysColumn_Insert_row_0" onclick="doControlClick(event,this)"></button><table><tr id="ctl00_mp_RG_Days_123_2026_11_EmployeeReports_row_0_0"><td><input name="ManualEntry_EmployeeReports" value="12:15"><input name="ManualExit_EmployeeReports" value="18:07"><input name="Comment_EmployeeReports" value="office"><select name="Symbol.SymbolId_EmployeeReports"><option value="1" selected>Office</option></select></td></tr></table></td></tr></table><script src="secret?cookie=hidden"></script>"#.into()
++    }
++    fn run(p: &str) -> Result<Value> {
++        parse(p, NaiveDate::from_ymd_opt(2026, 11, 15).unwrap(), "123", 27)
++    }
++    #[test]
++    fn diagnostic_nested_attachment_rows_are_not_intervals() {
++        let nested = "<table><tr id='ctl00_mp_RG_Days_123_2026_11_cellOf_File_EmployeeReports_row_0_0_File_EmployeeReports_row_0_0_Row_Attach'><td>attachment</td></tr></table>";
++        let p = page().replace("</select>", &format!("</select>{nested}"));
++        let v = run(&p).unwrap();
++        assert_eq!(v["intervals"].as_array().unwrap().len(), 1);
++    }
++    #[test]
++    fn form_state_evidence_never_returns_names_or_values() {
++        let fields = BTreeMap::from([
++            ("H-XSRF-Token".into(), "private-xsrf".into()),
++            ("unrecognized-private-field".into(), "private-state".into()),
++        ]);
++        assert_eq!(form_state_evidence(&fields), json!({"xsrf_present":true,"viewstate_present":false}));
++        assert_eq!(form_state_evidence(&BTreeMap::new()), json!({"xsrf_present":false,"viewstate_present":false}));
++    }
++    #[test]
++    fn diagnostic_safe_evidence() {
++        let v = run(&page()).unwrap();
++        assert_eq!(v["intervals"][0]["entry"], "12:15");
++        assert_eq!(v["intervals"][0]["type_code"], "1");
++        assert_eq!(v["insert_controls"][0]["disabled"], false);
++        assert!(!v.to_string().contains("hidden"));
++        assert!(v["append_supported"].is_null());
++        let p = page().replace("onclick=", "disabled onclick=");
++        assert_eq!(run(&p).unwrap()["insert_controls"][0]["disabled"], true);
++        assert_eq!(
++            run(&page().replace("SysColumn_Insert", "Other")).unwrap()["insert_controls"],
++            json!([])
++        );
++    }
++    #[test]
++    fn diagnostic_rejects_wrong_identity_date_and_duplicates() {
++        for p in [
++            page().replace("15/11", "15/10"),
++            page().replace("123_2026", "124_2026"),
++            page().repeat(2),
++            page().replace("12:15", "99:99"),
++        ] {
++            assert!(run(&p).is_err());
++        }
++    }
++    #[test]
++    fn diagnostic_multiple_intervals_and_controls_are_explicit() {
++        let p=page().replace("</table></td>", "<tr id='ctl00_mp_RG_Days_123_2026_11_EmployeeReports_row_0_1'><td><input name='ManualEntry_EmployeeReports' value='20:15'></td></tr></table><button id='SysColumn_Insert_second'></button></td>");
++        let v = run(&p).unwrap();
++        assert_eq!(v["intervals"].as_array().unwrap().len(), 2);
++        assert_eq!(v["insert_controls"].as_array().unwrap().len(), 2);
++        assert!(v["intervals"][1]["object_id"].is_null());
++    }
++    #[test]
++    fn diagnostic_real_fixture_date_and_descendant_insert() {
++        let fixture = include_str!("../../tests/fixtures/calendar/calendar-row0.html");
++        let v = parse(
++            &format!("<table>{fixture}</table>"),
++            NaiveDate::from_ymd_opt(2026, 4, 10).unwrap(),
++            "999999",
++            27,
++        )
++        .unwrap();
++        assert_eq!(v["insert_controls"].as_array().unwrap().len(), 1);
++        assert_eq!(v["insert_controls"][0]["handler_is_do_control_click"], true);
++        assert_eq!(v["intervals"][0]["entry_source"], "input");
++        assert_eq!(v["intervals"][0]["entry"], "");
++        let disabled =
++            fixture.replace(" BBCG ImageCell", r#" BBCG ImageCell" aria-disabled="true"#);
++        let v = parse(
++            &format!("<table>{disabled}</table>"),
++            NaiveDate::from_ymd_opt(2026, 4, 10).unwrap(),
++            "999999",
++            27,
++        )
++        .unwrap();
++        assert_eq!(v["insert_controls"][0]["disabled"], true);
++    }
++    #[test]
++    fn diagnostic_mixed_readonly_intervals_and_missing_fields() {
++        let extra="<tr id='ctl00_mp_RG_Days_123_2026_11_EmployeeReports_row_0_1'><td id='cellOf_ManualEntry_EmployeeReports_row_0_1' ov='20:15'><span>20:15</span></td><td id='cellOf_ManualExit_EmployeeReports_row_0_1'><span>23:25</span></td><td id='cellOf_Symbol.SymbolId_EmployeeReports_row_0_1' ov='120'>WFH</td></tr>";
++        let p = page().replace("</table></td>", &format!("{extra}</table></td>"));
++        let v = run(&p).unwrap();
++        let r = &v["intervals"][1];
++        assert_eq!(r["entry"], "20:15");
++        assert_eq!(r["exit"], "23:25");
++        assert_eq!(r["type_code"], "120");
++        assert_eq!(r["type_label"], "WFH");
++        assert_eq!(r["comment_source"], "missing");
++        assert!(r["comment"].is_null());
++        assert_eq!(
++            run(&page().replace(" selected", "")).unwrap()["intervals"][0]["type_code"],
++            "1"
++        );
++        assert!(run(&p.replace("23:25", "99:99")).is_err());
++        assert!(
++            run(&page().replace("</table></td>", &format!("{extra}{extra}</table></td>"))).is_err()
++        );
++    }
++    #[test]
++    fn diagnostic_asset_shapes_release_fixed_vocabulary_only() {
++        let body = r#"/* doControlClick SECRET_COMMENT */ function doControlClick(event,target){var innocent='SECRET_STRING';var other="SECRET_DOUBLE";var escaped='sec\'ret';var r=/SECRET_REGEX/; var SECRET_IDENT=20261115; if(target.id.indexOf('SysColumn_Insert')>0){ target.setAttribute('RequestRowName',innocent); __doPostBack(target.name,'');}}"#;
++        let v = asset_evidence(body, true);
++        let text = v.to_string();
++        assert!(!text.contains("SECRET"));
++        assert!(!text.contains("innocent"));
++        assert!(!text.contains("sec\'ret"));
++        assert!(!text.contains("20261115"));
++        assert!(text.contains("__doPostBack"));
++        assert!(text.contains("setAttribute"));
++        assert!(asset_evidence(
++            "function doControlClick(){var a=`SECRET_TEMPLATE ${`nested`}`}",
++            true
++        )["lexical_protocol_windows"]
++            .as_array()
++            .unwrap()
++            .is_empty());
++        assert!(
++            asset_evidence("// doControlClick SECRET\nvar a='SECRET';", true)
++                ["lexical_protocol_windows"]
++                .as_array()
++                .unwrap()
++                .is_empty()
++        );
++        assert!(asset_evidence(body, false)["lexical_protocol_windows"]
++            .as_array()
++            .unwrap()
++            .is_empty());
++        assert!(v["protocol_verified"] == false);
++    }
++    #[test]
++    fn diagnostic_disabled_descendant_and_unknown_targets() {
++        let p = page().replace("onclick=\"doControlClick(event,this)\"", "");
++        assert!(run(&p).unwrap()["insert_controls"][0]["disabled"].is_null());
++        let p=p.replace("</button>","<span aria-disabled='true' onclick='doControlClick(event,this);return false;'></span></button>");
++        assert_eq!(run(&p).unwrap()["insert_controls"][0]["disabled"], true);
++        let p = p.replace(
++            "</button>",
++            "<span onclick='doControlClick(event,this);return false;'></span></button>",
++        );
++        assert!(run(&p).unwrap()["insert_controls"][0]["disabled"].is_null());
++        assert_eq!(
++            run(&p).unwrap()["insert_controls"][0]["click_target_count"],
++            2
++        );
++    }
++    #[test]
++    fn diagnostic_static_asset_paths_stay_same_origin_and_bounded() {
++        assert_eq!(
++            static_asset_path(
++                "../Scripts/grid.js?v=PRIVATE",
++                "https://example.hilan.co.il"
++            ),
++            Some("/Hilannetv2/Scripts/grid.js".into())
++        );
++        assert_eq!(
++            static_asset_path(
++                "https://example.hilan.co.il/Hilannetv2/Scripts/grid.js?token=SECRET",
++                "https://example.hilan.co.il"
++            ),
++            Some("/Hilannetv2/Scripts/grid.js".into())
++        );
++        for src in [
++            "https://evil.example/grid.js",
++            "//evil.example/grid.js",
++            "../../../action.js",
++            "/logout.js",
++            "/Hilannetv2/logout.aspx",
++            "/Hilannetv2/%2e%2e/action.js",
++        ] {
++            assert!(static_asset_path(src, "https://example.hilan.co.il").is_none());
++        }
++    }
++}
+diff --git a/crates/provider-hilan/src/attendance/exact.rs b/crates/provider-hilan/src/attendance/exact.rs
+new file mode 100644
+index 0000000..45aa8f4
+--- /dev/null
++++ b/crates/provider-hilan/src/attendance/exact.rs
+@@ -0,0 +1,492 @@
++//! Complete selected-day records. Never uses DOM rgi as an object identity.
++use super::*;
++use serde_json::{json, Value};
++
++/// Actual authenticated read transport: bootstrap and select a fresh exact day.
++/// No legacy first-row readers or mutation helpers are used.
++pub async fn read(client: &mut HilanClient, date: NaiveDate) -> Result<Value> {
++    let identity = crate::api::bootstrap(client)
++        .await
++        .context("exact_bootstrap")?;
++    let (response, fields) = load_calendar_submit_form(client, &calendar_page_url(client), date)
++        .await
++        .context("exact_selection")?;
++    if fields.get("ctl00$mp$Strip$hCurrentItemId") != Some(&identity.user_id) {
++        bail!("exact_identity");
++    }
++    parse(&response, date, &identity.user_id, identity.employee_id).context("exact_parse")
++}
++
++fn local_time(v: &Value, day: NaiveDate) -> Result<String> {
++    use chrono::Timelike;
++    let s = v.as_str().ok_or_else(|| anyhow!("Invalid timestamp"))?;
++    let ms = s
++        .strip_prefix("/Date(")
++        .and_then(|s| s.strip_suffix(")/"))
++        .and_then(|s| s.parse::<i64>().ok())
++        .ok_or_else(|| anyhow!("Invalid timestamp"))?;
++    let dt = DateTime::from_timestamp_millis(ms)
++        .ok_or_else(|| anyhow!("Invalid timestamp"))?
++        .with_timezone(&chrono_tz::Asia::Jerusalem);
++    if dt.date_naive() != day || dt.second() != 0 || dt.nanosecond() != 0 {
++        bail!("Timestamp outside exact local minute/day");
++    }
++    Ok(dt.format("%H:%M").to_string())
++}
++pub(super) fn interval(r: &Value, day: NaiveDate) -> Result<Value> {
++    let time = |manual: &str, original: &str| -> Result<String> {
++        let v = if r[manual].is_null() {
++            &r[original]
++        } else {
++            &r[manual]
++        };
++        if v.is_null() {
++            Ok(String::new())
++        } else {
++            local_time(v, day)
++        }
++    };
++    let comment = if r["Comment"].is_null() {
++        ""
++    } else {
++        r["Comment"]
++            .as_str()
++            .ok_or_else(|| anyhow!("Invalid comment"))?
++    };
++    // Hilan can send an empty employee row alongside a separate system report.
++    let blank_report = r["Symbol"].is_null()
++        && comment.is_empty()
++        && [
++            "ManualEntry",
++            "ManualExit",
++            "OriginalEntry",
++            "OriginalExit",
++            "ManualTotal",
++        ]
++        .iter()
++        .all(|field| r.get(*field) == Some(&Value::Null));
++    let kind = if blank_report {
++        ""
++    } else {
++        r["Symbol"]["First"]
++            .as_str()
++            .ok_or_else(|| anyhow!("Missing symbol"))?
++    };
++    Ok(
++        json!({"entry":time("ManualEntry","OriginalEntry")?,"exit":time("ManualExit","OriginalExit")?,"type":kind,"comment":comment}),
++    )
++}
++// Node receives these values as JSON numbers. Reject representations that lose
++// integer identity there, and ambiguous objects before serde_json can overwrite keys.
++struct ExactJson(Value);
++impl<'de> serde::Deserialize<'de> for ExactJson {
++    fn deserialize<D: serde::Deserializer<'de>>(
++        deserializer: D,
++    ) -> std::result::Result<Self, D::Error> {
++        struct Visitor;
++        impl<'de> serde::de::Visitor<'de> for Visitor {
++            type Value = ExactJson;
++            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++                f.write_str("unambiguous JSON representable without integer loss in Node")
++            }
++            fn visit_unit<E: serde::de::Error>(self) -> std::result::Result<ExactJson, E> {
++                Ok(ExactJson(Value::Null))
++            }
++            fn visit_bool<E: serde::de::Error>(self, v: bool) -> std::result::Result<ExactJson, E> {
++                Ok(ExactJson(json!(v)))
++            }
++            fn visit_str<E: serde::de::Error>(self, v: &str) -> std::result::Result<ExactJson, E> {
++                Ok(ExactJson(json!(v)))
++            }
++            fn visit_string<E: serde::de::Error>(
++                self,
++                v: String,
++            ) -> std::result::Result<ExactJson, E> {
++                Ok(ExactJson(json!(v)))
++            }
++            fn visit_i64<E: serde::de::Error>(self, v: i64) -> std::result::Result<ExactJson, E> {
++                if v.unsigned_abs() > 9_007_199_254_740_991 {
++                    return Err(E::custom("Unsafe integer"));
++                }
++                Ok(ExactJson(json!(v)))
++            }
++            fn visit_u64<E: serde::de::Error>(self, v: u64) -> std::result::Result<ExactJson, E> {
++                if v > 9_007_199_254_740_991 {
++                    return Err(E::custom("Unsafe integer"));
++                }
++                Ok(ExactJson(json!(v)))
++            }
++            fn visit_f64<E: serde::de::Error>(self, v: f64) -> std::result::Result<ExactJson, E> {
++                if !v.is_finite() || v.abs() > 9_007_199_254_740_991.0 {
++                    return Err(E::custom("Unsafe number"));
++                }
++                // JSON.stringify canonicalizes integral doubles (including -0)
++                // to integers. Match that representation before crossing MCP so
++                // full-row equality survives an unchanged Rust/Node round trip.
++                if v.fract() == 0.0 {
++                    Ok(ExactJson(json!(v as i64)))
++                } else {
++                    Ok(ExactJson(json!(v)))
++                }
++            }
++            fn visit_seq<A: serde::de::SeqAccess<'de>>(
++                self,
++                mut a: A,
++            ) -> std::result::Result<ExactJson, A::Error> {
++                let mut out = Vec::new();
++                while let Some(ExactJson(v)) = a.next_element()? {
++                    out.push(v);
++                }
++                Ok(ExactJson(Value::Array(out)))
++            }
++            fn visit_map<A: serde::de::MapAccess<'de>>(
++                self,
++                mut a: A,
++            ) -> std::result::Result<ExactJson, A::Error> {
++                let mut out = serde_json::Map::new();
++                while let Some((k, ExactJson(v))) = a.next_entry::<String, ExactJson>()? {
++                    if out.insert(k, v).is_some() {
++                        return Err(serde::de::Error::custom("Duplicate JSON object key"));
++                    }
++                }
++                Ok(ExactJson(Value::Object(out)))
++            }
++        }
++        deserializer.deserialize_any(Visitor)
++    }
++}
++
++pub(crate) fn parse(response: &str, day: NaiveDate, user: &str, employee: u32) -> Result<Value> {
++    // Independent complete DOM parse. Missing fields are never silently blanked.
++    let diagnostic = super::diagnostic::parse(response, day, user, employee)?;
++    let dom = diagnostic["intervals"]
++        .as_array()
++        .ok_or_else(|| anyhow!("Missing intervals"))?;
++    let mut intervals = Vec::new();
++    for i in dom {
++        let get = |key: &str| {
++            i[key]
++                .as_str()
++                .ok_or_else(|| anyhow!("Incomplete DOM interval"))
++        };
++        intervals.push(json!({"entry":get("entry")?,"exit":get("exit")?,"type":get("type_code")?,"comment":get("comment")?}));
++    }
++    // Every matching RowData block participates. Never first-block extraction,
++    // positional ID pairing, or type-only pairing. Unknown wire shapes fail closed.
++    if !response.trim_start().starts_with('<') {
++        crate::client::parse_aspx_delta_exact(response)?;
++    }
++    let body = response;
++    let blocks = regex::Regex::new(
++        r#""RowData"\s*:\s*("(?:\\.|[^"\\])*")\s*,\s*"RowDate"\s*:\s*"([0-9-]+)""#,
++    )?;
++    let date_markers = regex::Regex::new(r#""RowDate"\s*:\s*"([0-9-]+)""#)?;
++    let selected = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok() == Some(day);
++    let count = date_markers
++        .captures_iter(body)
++        .filter(|c| selected(&c[1]))
++        .count();
++    if count == 0 || count > 1000 {
++        bail!("Missing or oversized authoritative RowData");
++    }
++    let mut matched = 0;
++    let mut by_id = BTreeMap::<String, Value>::new();
++    for cap in blocks.captures_iter(body).filter(|c| selected(&c[2])) {
++        matched += 1;
++        let decoded: String = serde_json::from_str(&cap[1])?;
++        let ExactJson(records) = serde_json::from_str::<ExactJson>(&decoded)?;
++        let records = records
++            .as_array()
++            .ok_or_else(|| anyhow!("Invalid RowData array"))?;
++        if records.len() > 1000 {
++            bail!("RowData limit");
++        }
++        for r in records {
++            let id = r["ID"]
++                .as_str()
++                .filter(|s| !s.is_empty() && s.len() <= 256)
++                .ok_or_else(|| anyhow!("Missing object ID"))?
++                .to_owned();
++            if r["EmployeeId"].as_u64() != Some(employee.into())
++                || r["UserId"].as_str() != Some(user)
++                || r["IsRange"].as_bool() != Some(false)
++                || r["IsReportDeleted"].as_bool().is_none()
++                || local_time(&r["ReportDate"], day)? != "00:00"
++            {
++                bail!("Authoritative identity/date/shape mismatch");
++            }
++            if let Some(old) = by_id.get(&id) {
++                if old != r {
++                    bail!("Same-ID conflicting records");
++                }
++            }
++            by_id.insert(id, r.clone());
++            if by_id.len() > 1000 {
++                bail!("RowData limit");
++            }
++        }
++    }
++    if matched != count {
++        bail!("Unparsed authoritative RowData block");
++    }
++    let rows = by_id.into_values().collect::<Vec<_>>();
++    let actual = rows
++        .iter()
++        .filter(|r| r["IsReportDeleted"] == false)
++        .map(|r| interval(r, day))
++        .collect::<Result<Vec<_>>>()?;
++    let multiset = |items: &[Value]| {
++        let mut s = items.iter().map(Value::to_string).collect::<Vec<_>>();
++        s.sort();
++        s
++    };
++    if multiset(&actual) != multiset(&intervals) {
++        bail!("Authoritative/DOM multiset mismatch");
++    }
++    if diagnostic["date_spans_system_row"] == true
++        && !rows
++            .iter()
++            .any(|r| r["IsReportDeleted"] == false && r["Symbol"].is_null())
++    {
++        bail!("Spanning date lacks a confirmed blank employee report");
++    }
++    Ok(
++        json!({"identity":{"employee":employee,"user":user,"date":day.to_string()},"rows":rows,"intervals":intervals}),
++    )
++}
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use super::*;
++    fn date() -> NaiveDate {
++        NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()
++    }
++    fn stamp(time: &str) -> String {
++        format!(
++            "/Date({})/",
++            DateTime::parse_from_rfc3339(&format!("2026-11-15T{time}:00+02:00"))
++                .unwrap()
++                .timestamp_millis()
++        )
++    }
++    pub(crate) fn record(id: &str) -> Value {
++        json!({"ID":id,"EmployeeId":27,"UserId":"123","ReportDate":stamp("00:00"),
++            "ManualEntry":stamp("12:15"),"ManualExit":stamp("18:07"),"Symbol":{"First":"0"},
++            "IsRange":false,"IsReportDeleted":false,"Comment":"","Unknown":{"preserve":true}})
++    }
++    pub(crate) fn page(records: Vec<Value>, count: usize) -> String {
++        let mut p = String::from("<table><tr id='ctl00_mp_RG_Days_123_2026_11_row_0'><td id='cellOf_ReportDate_row_0' ov='15/11'></td><td><table>");
++        for n in 0..count {
++            p.push_str(&format!("<tr id='ctl00_mp_RG_Days_123_2026_11_EmployeeReports_row_0_{n}' rgi='shared'><td><input name='ManualEntry_EmployeeReports' value='12:15'><input name='ManualExit_EmployeeReports' value='18:07'><input name='Comment_EmployeeReports' value=''><select name='Symbol.SymbolId_EmployeeReports'><option value='0' selected>office</option></select></td></tr>"));
++        }
++        p.push_str("</table></td></tr></table><script>");
++        let object =
++            json!({"RowData":serde_json::to_string(&records).unwrap(),"RowDate":"2026-11-15"});
++        p.push_str(&format!(
++            "$create(Hilan.HReportsGridRowBehavior,{object});</script>"
++        ));
++        p
++    }
++    fn run(p: &str) -> Result<Value> {
++        parse(p, date(), "123", 27)
++    }
++    #[test]
++    fn exact_full_records_multiplicity_and_equal_duplicate_ids() {
++        let v = run(&page(vec![record("a"), record("a"), record("b")], 2)).unwrap();
++        assert_eq!(v["rows"].as_array().unwrap().len(), 2);
++        assert_eq!(v["rows"][0]["Unknown"]["preserve"], true);
++        assert_eq!(v["intervals"].as_array().unwrap().len(), 2);
++        assert!(v.to_string().find("shared").is_none());
++    }
++    #[test]
++    fn exact_reads_a_date_cell_spanning_the_system_and_employee_rows() {
++        let grid = "ctl00_mp_RG_Days_123_2026_11";
++        let date_cell = "<td id='cellOf_ReportDate_row_0' ov='15/11'></td>";
++        let spanning_cell =
++            format!("<td id='{grid}_cellOf_ReportDate_row_0' ov='15/11 Sunday' rowspan='2'></td>");
++        let span = |p: String| {
++            p.replace(date_cell, "").replace(
++                &format!("<tr id='{grid}_row_0'>"),
++                &format!("<tr>{spanning_cell}<td>System report</td></tr><tr id='{grid}_row_0'>"),
++            )
++        };
++        assert!(run(&span(page(vec![record("a")], 1))).is_err());
++        let mut placeholder = blank_record();
++        placeholder["Symbol"] = json!({"First":""});
++        assert!(run(&span(blank_page(placeholder))).is_err());
++        let mut deleted = blank_record();
++        deleted["IsReportDeleted"] = json!(true);
++        assert!(run(&span(page(vec![deleted], 0))).is_err());
++        let p = span(blank_page(blank_record()));
++        let exact = run(&p).unwrap();
++        assert_eq!(exact["rows"][0], blank_record());
++        for bad in [
++            p.replace("15/11 Sunday", "16/11 Monday"),
++            p.replace("rowspan='2'", "rowspan='1'"),
++            p.replace("<tr><td id=", "<tr id='other-row'><td id="),
++            p.replace(
++                "123_2026_11_cellOf_ReportDate",
++                "456_2026_11_cellOf_ReportDate",
++            ),
++            p.replace(
++                "<td>System report</td>",
++                &format!("{spanning_cell}<td>System report</td>"),
++            ),
++            p.replace(
++                "</td></tr><tr id=",
++                "</td></tr><tr><td>Other</td></tr><tr id=",
++            ),
++            p.replace(
++                &format!("<tr id='{grid}_row_0'>"),
++                &format!("<tr id='{grid}_row_0'><td id='cellOf_ReportDate_row_0' ov='16/11'></td>"),
++            ),
++        ] {
++            assert_ne!(bad, p);
++            assert!(run(&bad).is_err(), "{bad}");
++        }
++    }
++    fn blank_record() -> Value {
++        let mut placeholder = record("a");
++        let raw = placeholder.as_object_mut().unwrap();
++        raw.remove("Symbol");
++        raw.remove("Comment");
++        for key in [
++            "ManualEntry",
++            "ManualExit",
++            "OriginalEntry",
++            "OriginalExit",
++            "ManualTotal",
++        ] {
++            raw.insert(key.to_string(), Value::Null);
++        }
++        placeholder
++    }
++    fn blank_page(row: Value) -> String {
++        page(vec![row], 1)
++            .replace("value='12:15'", "value=''")
++            .replace("value='18:07'", "value=''")
++            .replace("value='0' selected", "value='' selected")
++    }
++    #[test]
++    fn exact_preserves_a_blank_employee_report_without_a_symbol() {
++        let placeholder = blank_record();
++        let observed = blank_page(placeholder.clone());
++        let exact = run(&observed).unwrap();
++        assert_eq!(exact["rows"][0], placeholder);
++        assert_eq!(
++            exact["intervals"][0],
++            json!({"entry":"","exit":"","type":"","comment":""})
++        );
++        for (key, value) in [
++            ("ManualEntry", json!(stamp("12:15"))),
++            ("OriginalExit", json!(stamp("18:07"))),
++            ("ManualTotal", json!(60)),
++            ("Symbol", json!({})),
++            ("Comment", json!("existing comment")),
++        ] {
++            let mut changed = placeholder.clone();
++            changed[key] = value;
++            assert!(run(&blank_page(changed)).is_err(), "{key}");
++        }
++        let mut missing = placeholder.clone();
++        missing.as_object_mut().unwrap().remove("ManualEntry");
++        assert!(run(&blank_page(missing)).is_err());
++        assert!(run(&observed.replace("value='' selected", "value='0' selected")).is_err());
++    }
++    #[test]
++    fn exact_rejects_conflicts_and_incomplete_dom() {
++        let mut changed = record("a");
++        changed["Unknown"] = json!(2);
++        assert!(run(&page(vec![record("a"), changed], 1)).is_err());
++        assert!(run(&page(vec![record("a"), record("b")], 1)).is_err());
++        assert!(run(&page(vec![record("a")], 2)).is_err());
++        assert!(run(
++            &page(vec![record("a")], 1).replace("name='Comment_EmployeeReports'", "name='unknown'")
++        )
++        .is_err());
++    }
++    #[test]
++    fn exact_rejects_identity_range_and_date_errors() {
++        for (key, val) in [
++            ("EmployeeId", json!(28)),
++            ("UserId", json!("456")),
++            ("IsRange", json!(true)),
++            ("ReportDate", json!(stamp("12:15"))),
++            ("ManualEntry", json!("bad")),
++        ] {
++            let mut r = record("a");
++            r[key] = val;
++            assert!(run(&page(vec![r], 1)).is_err(), "{key}");
++        }
++    }
++    #[test]
++    fn exact_reads_all_rowdata_blocks_and_rejects_malformed_ones() {
++        let p = page(vec![record("a")], 1);
++        let extra = json!({"RowData":serde_json::to_string(&vec![record("a")]).unwrap(),"RowDate":"2026-11-15"});
++        assert!(run(&format!("{p}<script>$create(X,{extra});</script>")).is_ok());
++        let mut bad = record("a");
++        bad["Comment"] = json!("changed");
++        let extra =
++            json!({"RowData":serde_json::to_string(&vec![bad]).unwrap(),"RowDate":"2026-11-15"});
++        assert!(run(&format!("{p}<script>$create(X,{extra});</script>")).is_err());
++        assert!(run(&format!(
++            "{p}<script>{{\"RowData\":\"bad\",\"RowDate\":\"2026-11-15\"}}</script>"
++        ))
++        .is_err());
++    }
++    #[test]
++    fn exact_preserves_deleted_records_and_rejects_duplicate_delta_keys() {
++        let mut deleted = record("deleted");
++        deleted["IsReportDeleted"] = json!(true);
++        let p = page(vec![record("a"), deleted], 1);
++        assert_eq!(run(&p).unwrap()["rows"].as_array().unwrap().len(), 2);
++        let delta = format!("{}|updatePanel|grid|{p}|", p.chars().count());
++        assert!(run(&delta).is_ok());
++        assert!(run(&format!("{delta}{delta}")).is_err());
++        assert!(run("10|updatePanel|grid|<tr>|").is_err());
++    }
++    #[test]
++    fn exact_rejects_lossy_or_ambiguous_unknown_json() {
++        let row = serde_json::to_string(&record("a")).unwrap();
++        let raw_page = |raw: &str| {
++            let p = page(vec![record("a")], 1);
++            let encoded = serde_json::to_string(&format!("[{raw}]")).unwrap();
++            let original =
++                serde_json::to_string(&serde_json::to_string(&vec![record("a")]).unwrap()).unwrap();
++            p.replace(&original, &encoded)
++        };
++        for raw in [
++            row.replace(
++                "\"Unknown\":{\"preserve\":true}",
++                "\"Unknown\":{\"n\":9007199254740993}",
++            ),
++            row.replace(
++                "\"Unknown\":{\"preserve\":true}",
++                "\"Unknown\":{\"n\":-9007199254740993}",
++            ),
++            row.replace(
++                "\"Unknown\":{\"preserve\":true}",
++                "\"Unknown\":{\"x\":1,\"x\":2}",
++            ),
++            row.replace("\"ID\":\"a\"", "\"ID\":\"other\",\"ID\":\"a\""),
++        ] {
++            assert_ne!(raw, row);
++            assert!(run(&raw_page(&raw)).is_err(), "{raw}");
++        }
++        let mut safe = record("a");
++        safe["Unknown"] = json!({"max":9007199254740991_u64,"fraction":1.2345678901234567});
++        assert_eq!(run(&page(vec![safe.clone()], 1)).unwrap()["rows"][0], safe);
++    }
++    #[test]
++    fn exact_jerusalem_summer_and_winter() {
++        assert_eq!(local_time(&json!(stamp("12:15")), date()).unwrap(), "12:15");
++        let d = NaiveDate::from_ymd_opt(2026, 7, 15).unwrap();
++        let ms = DateTime::parse_from_rfc3339("2026-07-15T12:15:00+03:00")
++            .unwrap()
++            .timestamp_millis();
++        assert_eq!(
++            local_time(&json!(format!("/Date({ms})/")), d).unwrap(),
++            "12:15"
++        );
++    }
++}
+diff --git a/crates/provider-hilan/src/attendance/type_update.rs b/crates/provider-hilan/src/attendance/type_update.rs
+new file mode 100644
+index 0000000..917c1f2
+--- /dev/null
++++ b/crates/provider-hilan/src/attendance/type_update.rs
+@@ -0,0 +1,379 @@
++//! Edit one existing timed report in place using the fresh selected-day form.
++use super::*;
++use serde_json::{json, Value};
++
++#[derive(Copy, Clone)]
++enum Edit<'a> {
++    Kind(&'a str),
++    Times { entry: &'a str, exit: &'a str },
++}
++
++pub async fn update(
++    client: &mut HilanClient, day: NaiveDate, kind: &str, expected: &Value, execute: bool,
++) -> Result<Value> {
++    update_exact(client, day, Edit::Kind(kind), expected, execute).await
++}
++
++pub async fn update_times(
++    client: &mut HilanClient, day: NaiveDate, entry: &str, exit: &str, expected: &Value, execute: bool,
++) -> Result<Value> {
++    let valid = |v: &str| v.len() == 5 && chrono::NaiveTime::parse_from_str(v, "%H:%M").is_ok();
++    if !valid(entry) || !valid(exit) || entry >= exit {
++        bail!("update_pre_form");
++    }
++    update_exact(client, day, Edit::Times { entry, exit }, expected, execute).await
++}
++
++async fn update_exact(
++    client: &mut HilanClient,
++    day: NaiveDate,
++    edit: Edit<'_>,
++    expected: &Value,
++    execute: bool,
++) -> Result<Value> {
++    if let Edit::Kind(kind) = edit {
++        if kind.is_empty() || kind.len() > 10 || !kind.bytes().all(|b| b.is_ascii_digit()) {
++            bail!("update_pre_type");
++        }
++    }
++    let identity = crate::api::bootstrap(client)
++        .await
++        .context("update_pre_bootstrap")?;
++    let url = calendar_page_url(client);
++    let (response, fields) = load_calendar_submit_form(client, &url, day)
++        .await
++        .context("update_pre_selection")?;
++    if fields.get("ctl00$mp$Strip$hCurrentItemId") != Some(&identity.user_id) {
++        bail!("update_pre_identity");
++    }
++    let fresh = super::exact::parse(&response, day, &identity.user_id, identity.employee_id)
++        .context("update_pre_snapshot")?;
++    if &fresh != expected {
++        bail!("update_pre_stale");
++    }
++    let prefix = day_field_prefix(&identity.user_id, day);
++    let button = format!("{prefix}$btnSave");
++    let fields = build_exact_fields(&response, fields, &fresh, &prefix, &button, edit)
++        .context("update_pre_form")?;
++    if !execute {
++        return Ok(json!({"phase":"before_save"}));
++    }
++    // One save against the matched persisted row. No legacy delete/replay or retries.
++    let reply = client
++        .post_aspx_async_write(&url, &fields, &[], "ctl00$ms", &button, false)
++        .await
++        .context("update_post_save")?;
++    if extract_submit_error_message(&reply).is_some() {
++        bail!("update_post_rejected");
++    }
++    Ok(json!({"phase":"save_response"}))
++}
++
++fn enabled(element: ElementRef<'_>) -> bool {
++    std::iter::once(element)
++        .chain(element.ancestors().filter_map(ElementRef::wrap))
++        .all(|element| {
++            let value = element.value();
++            value.attr("disabled").is_none()
++                && value.attr("readonly").is_none()
++                && value.attr("aria-disabled") != Some("true")
++        })
++}
++
++#[cfg(test)]
++fn build_fields(
++    response: &str, fields: BTreeMap<String, String>, fresh: &Value,
++    prefix: &str, button: &str, kind: &str,
++) -> Result<BTreeMap<String, String>> {
++    build_exact_fields(response, fields, fresh, prefix, button, Edit::Kind(kind))
++}
++
++fn build_exact_fields(
++    response: &str,
++    mut fields: BTreeMap<String, String>,
++    fresh: &Value,
++    prefix: &str,
++    button: &str,
++    edit: Edit<'_>,
++) -> Result<BTreeMap<String, String>> {
++    let (Some([row]), Some([interval])) = (
++        fresh["rows"].as_array().map(Vec::as_slice),
++        fresh["intervals"].as_array().map(Vec::as_slice),
++    ) else {
++        bail!("update_pre_row");
++    };
++    let object_id = row["ID"]
++        .as_str()
++        .filter(|id| {
++            id.len() == 36
++                && *id != EMPTY_OBJECT_ID
++                && id.bytes().enumerate().all(|(index, byte)| {
++                    if [8, 13, 18, 23].contains(&index) {
++                        byte == b'-'
++                    } else {
++                        byte.is_ascii_hexdigit()
++                    }
++                })
++        })
++        .context("update_pre_row")?;
++    let (Some(entry), Some(exit), Some(current_type)) = (
++        interval["entry"].as_str(),
++        interval["exit"].as_str(),
++        interval["type"].as_str(),
++    ) else {
++        bail!("update_pre_row");
++    };
++    if entry.is_empty()
++        || exit.is_empty()
++        || entry > exit
++        || current_type.is_empty()
++
++        || row["IsReportDeleted"] != false
++    {
++        bail!("update_pre_row");
++    }
++    // Only controls emitted by the selected response are eligible, including on
++    // UpdatePanel deltas whose previous form values are carried separately.
++    let html = if response.trim_start().starts_with('<') {
++        response.to_owned()
++    } else {
++        crate::client::parse_aspx_delta_exact(response)?
++            .into_iter()
++            .filter(|((kind, _), _)| kind == "updatePanel")
++            .map(|(_, html)| html)
++            .collect::<Vec<_>>()
++            .join("\n")
++    };
++    let document = Html::parse_document(&html);
++    let dom_prefix = prefix.replace('$', "_");
++    let row_prefix = format!("{dom_prefix}_EmployeeReports_");
++    let selector = Selector::parse("tr[id]").unwrap();
++    let mut rows = document.select(&selector).filter_map(|element| {
++        let name = element.value().attr("id")?.strip_prefix(&row_prefix)?;
++        Some((element, name))
++    });
++    let (element, row_name) = rows.next().context("update_pre_row")?;
++    let suffix = row_name.strip_prefix("row_0_").context("update_pre_row")?;
++    if rows.next().is_some()
++        || !suffix
++            .parse::<usize>()
++            .is_ok_and(|n| n.to_string() == suffix)
++    {
++        bail!("update_pre_row");
++    }
++    let field = format!("{FIELD_SYMBOL}_{row_name}");
++    let field_name = format!("{prefix}$cellOf_{field}${field}");
++    let mut selects = document
++        .select(&SELECT_SEL)
++        .filter(|e| e.value().attr("name") == Some(field_name.as_str()));
++    let select = selects.next().context("update_pre_type")?;
++    if selects.next().is_some()
++        || !enabled(select)
++        || !element
++            .select(&SELECT_SEL)
++            .any(|candidate| candidate == select)
++        || fields.get(&field_name).map(String::as_str) != Some(current_type)
++    {
++        bail!("update_pre_type");
++    }
++    let dirty = match edit {
++        Edit::Kind(kind) => {
++            if current_type == kind { bail!("update_pre_type"); }
++            let mut options = select.select(&OPTION_ANY_SEL)
++                .filter(|option| option.value().attr("value") == Some(kind));
++            if !options.next().is_some_and(enabled) || options.next().is_some() {
++                bail!("update_pre_type");
++            }
++            fields.insert(field_name, kind.to_owned());
++            json!({"Symbol.SymbolId":true})
++        }
++        Edit::Times { entry: new_entry, exit: new_exit } => {
++            let mut changed = serde_json::Map::new();
++            let inputs = Selector::parse("input[name]").unwrap();
++            for (field, raw, old, new) in [
++                (FIELD_MANUAL_ENTRY, "ManualEntry", entry, new_entry),
++                (FIELD_MANUAL_EXIT, "ManualExit", exit, new_exit),
++            ] {
++                if old == new { continue; }
++                let name = format!("{prefix}$cellOf_{field}_{row_name}${field}_{row_name}");
++                let mut controls = document.select(&inputs)
++                    .filter(|e| e.value().attr("name") == Some(name.as_str()));
++                let control = controls.next().context("update_pre_form")?;
++                let existing = fields.get(&name).map(String::as_str).context("update_pre_form")?;
++                if controls.next().is_some()
++                    || !enabled(control)
++                    || control.value().attr("type").is_some_and(|ty| ty != "text")
++                    || !element.select(&inputs).any(|candidate| candidate == control)
++                    || control.value().attr("value").unwrap_or("") != existing
++                    || (existing != old && !(existing.is_empty() && row[raw].is_null()))
++                {
++                    bail!("update_pre_form");
++                }
++                fields.insert(name, new.to_owned());
++                changed.insert(raw.to_owned(), json!(true));
++            }
++            if changed.is_empty() { bail!("update_pre_form"); }
++            Value::Object(changed)
++        }
++    };
++    let selector = Selector::parse("input[type=submit]").unwrap();
++    let mut buttons = document
++        .select(&selector)
++        .filter(|e| e.value().attr("name") == Some(button));
++    let save = buttons
++        .next()
++        .filter(|e| enabled(*e))
++        .context("update_pre_form")?;
++    let value = save
++        .value()
++        .attr("value")
++        .filter(|s| !s.is_empty())
++        .context("update_pre_form")?;
++    if buttons.next().is_some()
++        || !fields.get("__VIEWSTATE").is_some_and(|v| !v.is_empty())
++        || fields.iter().any(|(name, value)| {
++            name.ends_with("_reportsGrid_data") && !matches!(value.as_str(), "" | "[]")
++        })
++    {
++        bail!("update_pre_form");
++    }
++    fields.insert(
++        format!("{dom_prefix}_reportsGrid_data"),
++        json!([{
++            "DirtyFields":dirty,
++            "EmployeeId":fresh["identity"]["employee"],
++            "ReportDate":fresh["identity"]["date"],
++            "IsRangeObject":false,
++            "RequestRowName":row_name,
++            "ReportTypeName":"RG",
++            "ObjectId":object_id,
++        }])
++        .to_string(),
++    );
++    fields.insert("ReportPageMode".into(), "2".into());
++    fields.insert(
++        "hiddenInputToUpdateATBuffer_CommonToolkitScripts".into(),
++        "1".into(),
++    );
++    fields.insert("__NextBtnState".into(), "false".into());
++    fields.insert("__PrevBtnState".into(), "false".into());
++    fields.insert(button.to_owned(), value.to_owned());
++    Ok(fields)
++}
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use super::*;
++
++    pub(crate) const ID: &str = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
++    const PREFIX: &str = "ctl00$mp$RG_Days_123_2026_11";
++    pub(crate) const GRID: &str = "ctl00_mp_RG_Days_123_2026_11_reportsGrid_data";
++    pub(crate) const TYPE_FIELD: &str = "ctl00$mp$RG_Days_123_2026_11$cellOf_Symbol.SymbolId_EmployeeReports_row_0_0$Symbol.SymbolId_EmployeeReports_row_0_0";
++    const ENTRY_FIELD: &str = "ctl00$mp$RG_Days_123_2026_11$cellOf_ManualEntry_EmployeeReports_row_0_0$ManualEntry_EmployeeReports_row_0_0";
++
++    pub(crate) fn fixture() -> (String, BTreeMap<String, String>, Value) {
++        let mut row = super::super::exact::tests::record(ID);
++        row["Symbol"]["First"] = json!("10");
++        let button = format!("{PREFIX}$btnSave");
++        let html = super::super::exact::tests::page(vec![row], 1)
++            .replace(
++                "name='Symbol.SymbolId_EmployeeReports'",
++                &format!("name='{TYPE_FIELD}'"),
++            )
++            .replace(
++                "value='0' selected>office",
++                "value='10' selected>home</option><option value='0'>office",
++            );
++        let html = format!("<input type='submit' name='{button}' value='Save'>{html}");
++        let day = NaiveDate::from_ymd_opt(2026, 11, 15).unwrap();
++        let fresh = super::super::exact::parse(&html, day, "123", 27).unwrap();
++        let fields = [
++            (TYPE_FIELD, "10"),
++            (ENTRY_FIELD, "12:15"),
++            ("__VIEWSTATE", "fresh"),
++            (GRID, "[]"),
++        ]
++        .into_iter()
++        .map(|(name, value)| (name.to_owned(), value.to_owned()))
++        .collect();
++        (html, fields, fresh)
++    }
++
++    #[test]
++    fn timed_edit_checks_exact_controls_and_marks_only_changed_times() {
++        let (html, fields, fresh) = fixture();
++        let button = format!("{PREFIX}$btnSave");
++        let target = "name='ManualEntry_EmployeeReports'";
++        assert!(html.contains(target));
++        let html = html.replace(target, &format!("name='{ENTRY_FIELD}'"));
++        let f = build_exact_fields(&html, fields.clone(), &fresh, PREFIX, &button,
++            Edit::Times { entry: "12:05", exit: "18:07" }).unwrap();
++        assert_eq!(f[ENTRY_FIELD], "12:05");
++        assert_eq!(f[TYPE_FIELD], "10");
++        let payload: Value = serde_json::from_str(&f[GRID]).unwrap();
++        assert_eq!(payload[0]["ObjectId"], ID);
++        assert_eq!(payload[0]["DirtyFields"], json!({"ManualEntry":true}));
++        let read_only = html.replace(&format!("name='{ENTRY_FIELD}'"), &format!("readonly name='{ENTRY_FIELD}'"));
++        assert!(build_exact_fields(&read_only, fields, &fresh, PREFIX, &button,
++            Edit::Times { entry: "12:05", exit: "18:07" }).is_err());
++    }
++
++    #[test]
++    fn save_marks_only_the_type_on_the_existing_report() {
++        let (html, fields, fresh) = fixture();
++        let delta = format!(
++            "{}|updatePanel|reports|{html}|",
++            html.encode_utf16().count()
++        );
++        let payload = build_fields(
++            &delta,
++            fields,
++            &fresh,
++            PREFIX,
++            &format!("{PREFIX}$btnSave"),
++            "0",
++        )
++        .unwrap();
++        assert_eq!(payload[TYPE_FIELD], "0");
++        assert_eq!(payload[ENTRY_FIELD], "12:15");
++        assert_eq!(payload["__VIEWSTATE"], "fresh");
++        assert!(!payload.contains_key("H-XSRF-Token"));
++        assert_eq!(payload[&format!("{PREFIX}$btnSave")], "Save");
++        assert_eq!(
++            serde_json::from_str::<Value>(&payload[GRID]).unwrap(),
++            json!([{"DirtyFields":{"Symbol.SymbolId":true},"ObjectId":ID,
++                "EmployeeId":27,"ReportDate":"2026-11-15","IsRangeObject":false,
++                "RequestRowName":"row_0_0","ReportTypeName":"RG"}])
++        );
++    }
++
++    #[test]
++    fn unsafe_row_edit_controls_and_form_state_are_rejected() {
++        let (html, fields, mut fresh) = fixture();
++        let button = format!("{PREFIX}$btnSave");
++        let build = |html: &str, fields, snapshot: &Value| {
++            build_fields(html, fields, snapshot, PREFIX, &button, "0")
++                .unwrap_err()
++                .to_string()
++        };
++        for bad in [
++            html.replace("value='0'", "value='0' disabled"),
++            html.replace("value='0'", "value='99'"),
++            html.replace("<select ", "<select disabled "),
++            html.replace(
++                "value='0'>office",
++                "value='0'>office</option><option value='0'>duplicate",
++            ),
++        ] {
++            assert_eq!(build(&bad, fields.clone(), &fresh), "update_pre_type");
++        }
++        let mut dirty = fields.clone();
++        dirty.insert(GRID.into(), "[{}]".into());
++        assert_eq!(build(&html, dirty, &fresh), "update_pre_form");
++        let mut missing_state = fields.clone();
++        missing_state.remove("__VIEWSTATE");
++        assert_eq!(build(&html, missing_state, &fresh), "update_pre_form");
++        fresh["rows"][0]["ID"] = json!(EMPTY_OBJECT_ID);
++        assert_eq!(build(&html, fields, &fresh), "update_pre_row");
++    }
++}
+diff --git a/crates/provider-hilan/src/client.rs b/crates/provider-hilan/src/client.rs
+index 188eaad..a533ab8 100644
+--- a/crates/provider-hilan/src/client.rs
++++ b/crates/provider-hilan/src/client.rs
+@@ -1109,6 +1109,17 @@ pub fn parse_aspx_delta(delta: &str) -> BTreeMap<(String, String), String> {
+ }
+ 
+ fn parse_aspx_delta_checked(delta: &str) -> Result<BTreeMap<(String, String), String>> {
++    parse_aspx_delta_inner(delta, false)
++}
++
++pub(crate) fn parse_aspx_delta_exact(delta: &str) -> Result<BTreeMap<(String, String), String>> {
++    parse_aspx_delta_inner(delta, true)
++}
++
++fn parse_aspx_delta_inner(
++    delta: &str,
++    reject_duplicates: bool,
++) -> Result<BTreeMap<(String, String), String>> {
+     let mut result = BTreeMap::new();
+     let mut pos = 0;
+     let bytes = delta.as_bytes();
+@@ -1120,6 +1131,10 @@ fn parse_aspx_delta_checked(delta: &str) -> Result<BTreeMap<(String, String), St
+             None => bail!("missing length delimiter at byte {pos}"),
+         };
+         let len_str = &delta[pos..len_end];
++        if reject_duplicates && (len_str.is_empty() || !len_str.bytes().all(|b| b.is_ascii_digit()))
++        {
++            bail!("invalid strict content length at byte {pos}");
++        }
+         let content_len: usize = len_str
+             .parse()
+             .with_context(|| format!("invalid content length '{len_str}' at byte {pos}"))?;
+@@ -1148,12 +1163,27 @@ fn parse_aspx_delta_checked(delta: &str) -> Result<BTreeMap<(String, String), St
+         let content = content.to_string();
+         pos += consumed_bytes;
+ 
+-        // Skip trailing '|'
++        // Exact snapshots require the delimiter even on the final block.
+         if pos < delta.len() && bytes[pos] == b'|' {
+             pos += 1;
++        } else if reject_duplicates {
++            bail!("missing content delimiter at byte {pos}");
+         }
+ 
+-        result.insert((entry_type, entry_id), content);
++        // ScriptPath and startup script records are ordered lists in ASP.NET,
++        // despite sharing a routing key. Exact readers scan the complete wire
++        // response for RowData; this map is not authoritative script storage.
++        // State-bearing records and every unknown key must remain unique.
++        let repeated_script = matches!(
++            (entry_type.as_str(), entry_id.as_str()),
++            ("scriptBlock", "ScriptPath") | ("scriptStartupBlock", "ScriptContentNoTags")
++        );
++        if result.insert((entry_type, entry_id), content).is_some()
++            && reject_duplicates
++            && !repeated_script
++        {
++            bail!("Duplicate delta key");
++        }
+     }
+ 
+     Ok(result)
+@@ -3002,6 +3032,37 @@ mod tests {
+         assert!(err.to_string().contains("shorter than declared length"));
+     }
+ 
++    #[test]
++    fn parse_aspx_delta_exact_rejects_invalid_framing() {
++        for malformed in ["1|x|id|a", "1|x|id|a1|x|other|b|", "+1|x|id|a|"] {
++            assert!(parse_aspx_delta_exact(malformed).is_err(), "{malformed}");
++        }
++        assert!(parse_aspx_delta_exact("1|x|id|a|1|x|other|b|").is_ok());
++        // The legacy reader's tolerance remains unchanged.
++        assert!(parse_aspx_delta_checked("+1|x|id|a").is_ok());
++    }
++
++    #[test]
++    fn exact_delta_allows_ordered_script_records_but_rejects_repeated_state() {
++        // ASP.NET legitimately repeats these routing keys for each script.
++        for (kind, id) in [
++            ("scriptBlock", "ScriptPath"),
++            ("scriptStartupBlock", "ScriptContentNoTags"),
++        ] {
++            let delta = format!("1|{kind}|{id}|a|1|{kind}|{id}|b|");
++            assert!(parse_aspx_delta_exact(&delta).is_ok());
++        }
++        for (kind, id) in [
++            ("updatePanel", "grid"),
++            ("hiddenField", "token"),
++            ("unknown", "id"),
++            ("scriptBlock", "unexpected"),
++        ] {
++            let delta = format!("1|{kind}|{id}|a|1|{kind}|{id}|b|");
++            assert!(parse_aspx_delta_exact(&delta).is_err());
++        }
++    }
++
+     #[allow(clippy::await_holding_lock)]
+     #[tokio::test]
+     async fn async_write_rejects_html_response_as_outcome_unknown() {
+@@ -3086,10 +3147,7 @@ mod tests {
+             async_delta_response(&[("scriptStartupBlock", "ScriptContentNoTags", "")]),
+         ]);
+         let url = format!("{base_url}/calendarpage.aspx?isOnSelf=true");
+-        let base_fields = BTreeMap::from([
+-            ("__VIEWSTATE".to_string(), "abc".to_string()),
+-            ("H-XSRF-Token".to_string(), String::new()),
+-        ]);
++        let mut base_fields = BTreeMap::from([("__VIEWSTATE".to_string(), "abc".to_string())]);
+ 
+         let mut client = build_test_client(base_url.clone(), true);
+         client
+@@ -3103,6 +3161,7 @@ mod tests {
+             )
+             .await
+             .expect("async write succeeds");
++        base_fields.insert("H-XSRF-Token".to_string(), String::new());
+         client
+             .post_aspx_async_event_write(
+                 &url,
+@@ -3131,4 +3190,284 @@ mod tests {
+         handle.join().unwrap();
+         std::fs::remove_dir_all(home).unwrap();
+     }
++    fn in_memory_authenticated_client(url: String) -> HilanClient {
++        let cookies = Arc::new(CookieStoreMutex::new(cookie_store::CookieStore::default()));
++        HilanClient {
++            client: reqwest::Client::builder()
++                .cookie_provider(cookies.clone())
++                .build()
++                .unwrap(),
++            base_url: url,
++            config: Config {
++                subdomain: "acme".into(),
++                username: "12345".into(),
++                password: None,
++                payslip_folder: None,
++                payslip_format: None,
++            },
++            org_id: None,
++            bootstrap_info: None,
++            session_candidate: true,
++            cookie_store: cookies,
++            last_request_at: None,
++        }
++    }
++
++    #[tokio::test]
++    async fn type_update_transport_stops_before_save_or_submits_once() {
++        use crate::attendance::type_update::{self, tests::*};
++        use serde_json::{json, Value};
++
++        let date = NaiveDate::from_ymd_opt(2026, 11, 15).unwrap();
++        let (html, _, expected) = fixture();
++        let wrap = |body: &str| {
++            format!(
++                "<html><form>{}{}{}{}{body}</form></html>",
++                input_field("__VIEWSTATE", "fresh-view"),
++                input_field("ctl00$mp$currentMonth", "01/11/2026"),
++                input_field("ctl00$mp$Strip$hCurrentItemId", "123"),
++                input_field("__calendarSelectedDays", "9815")
++            )
++        };
++        for mode in ["preview", "stale", "success", "rejected", "uncertain"] {
++            let mut responses = vec![
++                http_response(&bootstrap_response("123", 27), "application/json"),
++                http_response(&wrap(""), "text/html"),
++                async_delta_response(&[("updatePanel", "selected", &wrap(&html))]),
++            ];
++            let save_response = match mode {
++                "success" => Some(async_delta_response(&[("scriptStartupBlock", "ok", "")])),
++                "rejected" => Some(async_delta_response(&[(
++                    "scriptStartupBlock",
++                    "warning",
++                    "HWarning('PRIVATE_PROVIDER_DATA')",
++                )])),
++                "uncertain" => Some(http_response("malformed response", "text/plain")),
++                _ => None,
++            };
++            let expects_save = save_response.is_some();
++            responses.extend(save_response);
++            let (url, handle, recorded) = spawn_test_server(responses);
++            let mut client = in_memory_authenticated_client(url);
++            let mut before = expected.clone();
++            if mode == "stale" {
++                before["rows"][0]["Unknown"] = json!("changed");
++            }
++            let result =
++                type_update::update(&mut client, date, "0", &before, mode != "preview").await;
++            match mode {
++                "preview" => assert_eq!(result.unwrap(), json!({"phase":"before_save"})),
++                "success" => assert_eq!(result.unwrap(), json!({"phase":"save_response"})),
++                "rejected" => assert_eq!(result.unwrap_err().to_string(), "update_post_rejected"),
++                "uncertain" => assert_eq!(result.unwrap_err().to_string(), "update_post_save"),
++                _ => assert_eq!(result.unwrap_err().to_string(), "update_pre_stale"),
++            }
++            handle.join().unwrap();
++            let requests = recorded.lock().unwrap();
++            assert_eq!(requests.len(), 3 + usize::from(expects_save));
++            let save_button = "ctl00$mp$RG_Days_123_2026_11$btnSave";
++            let saves: Vec<_> = requests
++                .iter()
++                .map(|request| parse_form_body(&request.body))
++                .filter(|fields| fields.contains_key(save_button))
++                .collect();
++            assert_eq!(saves.len(), usize::from(expects_save));
++            if let Some(fields) = saves.first() {
++                assert_eq!(fields[TYPE_FIELD], "0");
++                assert_eq!(fields["ManualEntry_EmployeeReports"], "12:15");
++                assert_eq!(fields["ManualExit_EmployeeReports"], "18:07");
++                let dirty: Value = serde_json::from_str(&fields[GRID]).unwrap();
++                assert_eq!(dirty[0]["ObjectId"], ID);
++                assert_eq!(dirty[0]["DirtyFields"], json!({"Symbol.SymbolId":true}));
++            }
++        }
++    }
++
++    #[tokio::test]
++    async fn additive_transport_single_save_stale_noop_and_uncertain_no_retry() {
++        use crate::attendance::{
++            additive::{append, Addition},
++            exact,
++        };
++        let date = NaiveDate::from_ymd_opt(2026, 11, 15).unwrap();
++        let base = crate::attendance::additive::tests::page();
++        let expected = exact::parse(&base, date, "123", 27).unwrap();
++        let empty_id = "00000000-0000-0000-0000-000000000000";
++        let mut placeholder = exact::tests::record(empty_id);
++        placeholder.as_object_mut().unwrap().remove("Symbol");
++        for field in ["ManualEntry", "ManualExit", "OriginalEntry", "OriginalExit", "ManualTotal"] {
++            placeholder[field] = serde_json::Value::Null;
++        }
++        let mut first = exact::tests::page(vec![placeholder], 1)
++            .replace("value='12:15'", "value=''")
++            .replace("value='18:07'", "value=''")
++            .replace("value='0' selected>office</option>", "value='' selected></option><option value='10'>WFH</option>");
++        for field in ["ManualEntry", "ManualExit", "Comment", "Symbol.SymbolId"] {
++            let field = format!("{field}_EmployeeReports");
++            let indexed = format!("{field}_row_0_0");
++            first = first.replace(
++                &format!("name='{field}'"),
++                &format!("name='ctl00$mp$RG_Days_123_2026_11$cellOf_{indexed}${indexed}'"),
++            );
++        }
++        first.push_str("<input type='submit' name='ctl00$mp$RG_Days_123_2026_11$btnSave' value='save'>");
++        let first_expected = exact::parse(&first, date, "123", 27).unwrap();
++        let desired = Addition {
++            entry: "12:15".into(),
++            exit: "18:07".into(),
++            kind: "10".into(),
++            leave_kind: None,
++        };
++        for xsrf in [Some("fresh-xsrf"), None] {
++            let wrap = |body: &str| {
++                format!(
++                    "<html><form>{}{}{}{}{}{body}</form></html>",
++                    input_field("__VIEWSTATE", "fresh-view"),
++                    xsrf.map(|token| input_field("H-XSRF-Token", token)).unwrap_or_default(),
++                    input_field("ctl00$mp$currentMonth", "01/11/2026"),
++                    input_field("ctl00$mp$Strip$hCurrentItemId", "123"),
++                    input_field("__calendarSelectedDays", "9815")
++                )
++            };
++            let mut added = exact::tests::record("new");
++            added["Symbol"]["First"] = serde_json::json!("10");
++            let first_after = exact::tests::page(vec![added.clone()], 1)
++                .replace("value='0' selected", "value='10' selected");
++            let after = exact::tests::page(vec![exact::tests::record("a"), added], 2);
++            let index = after.rfind("value='0'").unwrap();
++            let after = format!(
++                "{}{}",
++                &after[..index],
++                after[index..].replacen("value='0'", "value='10'", 1)
++            );
++            for mode in [
++                "success",
++                "first-report",
++                "stale",
++                "noop",
++                "uncertain",
++                "preflight",
++                "preflight-fields",
++            ] {
++                let first_report = mode == "first-report";
++                let success = mode == "success" || first_report;
++                let mut responses = vec![
++                    http_response(&bootstrap_response("123", 27), "application/json"),
++                    http_response(&wrap(""), "text/html"),
++                    async_delta_response(&[(
++                        "updatePanel",
++                        "selected",
++                        &wrap(&if mode == "preflight-fields" {
++                            base.replace("type='submit'", "type='button'")
++                        } else if first_report {
++                            first.clone()
++                        } else {
++                            base.clone()
++                        }),
++                    )]),
++                ];
++                if success || mode == "uncertain" {
++                    responses.push(if success {
++                        async_delta_response(&[("scriptStartupBlock", "ok", "")])
++                    } else {
++                        http_response("malformed response", "text/plain")
++                    });
++                }
++                if success {
++                    let readback = if first_report { &first_after } else { &after };
++                    responses.extend([
++                        http_response(&wrap(""), "text/html"),
++                        async_delta_response(&[("updatePanel", "selected", &wrap(readback))]),
++                    ]);
++                }
++                let (url, handle, recorded) = spawn_test_server(responses);
++                // In-memory fake authenticated client; no credentials, host setup or login.
++                let mut client = in_memory_authenticated_client(url);
++                let mut before = if first_report {
++                    first_expected.clone()
++                } else {
++                    expected.clone()
++                };
++                if mode == "stale" {
++                    before["rows"][0]["Unknown"] = serde_json::json!("changed");
++                }
++                let d = if mode == "noop" {
++                    Addition {
++                        kind: "0".into(),
++                        ..desired.clone()
++                    }
++                } else {
++                    desired.clone()
++                };
++                let result = if mode.starts_with("preflight") {
++                    crate::attendance::additive::preflight(&mut client, date, &before, &d).await
++                } else {
++                    append(&mut client, date, &before, &d).await
++                };
++                if mode == "preflight" {
++                    assert_eq!(result.unwrap()["kind"], "preflight");
++                } else if mode == "preflight-fields" {
++                    assert_eq!(result.unwrap_err().to_string(), "add_pre_fields");
++                } else if success {
++                    let result = result.unwrap();
++                    assert_eq!(result["kind"], "appended");
++                    if first_report {
++                        assert_eq!(result["snapshot"]["rows"].as_array().unwrap().len(), 1);
++                        assert_eq!(result["snapshot"]["rows"][0]["ID"], "new");
++                    }
++                } else if mode == "noop" {
++                    assert_eq!(result.unwrap()["kind"], "noop");
++                } else {
++                    let error = format!("{:#}", result.unwrap_err());
++                    assert!(
++                        error.contains(if mode == "stale" {
++                            "stale"
++                        } else {
++                            "uncertain"
++                        }),
++                        "{error}"
++                    );
++                }
++                handle.join().unwrap();
++                let requests = recorded.lock().unwrap();
++                assert_eq!(
++                    requests.len(),
++                    if success {
++                        6
++                    } else if mode == "uncertain" {
++                        4
++                    } else {
++                        3
++                    }
++                );
++                let saves = requests
++                    .iter()
++                    .filter(|r| {
++                        parse_form_body(&r.body).contains_key("ctl00$mp$RG_Days_123_2026_11$btnSave")
++                    })
++                    .collect::<Vec<_>>();
++                assert_eq!(
++                    saves.len(),
++                    usize::from(success || mode == "uncertain")
++                );
++                if let Some(save) = saves.first() {
++                    assert_eq!(
++                        save.headers.get("h-xsrf-token").map(String::as_str),
++                        Some(xsrf.unwrap_or_default())
++                    );
++                    let fields = parse_form_body(&save.body);
++                    let dirty: serde_json::Value =
++                        serde_json::from_str(&fields["ctl00_mp_RG_Days_123_2026_11_reportsGrid_data"])
++                            .unwrap();
++                    if first_report {
++                        assert_eq!(dirty[0]["ObjectId"], empty_id);
++                        assert_eq!(dirty[0]["RequestRowName"], "row_0_0");
++                    } else {
++                        assert!(dirty[0]["ObjectId"].is_null());
++                        assert_eq!(dirty[0]["RequestRowName"], "row_0_1");
++                    }
++                }
++            }
++        }
++    }
+ }
+diff --git a/crates/provider-hilan/src/config.rs b/crates/provider-hilan/src/config.rs
+index d207060..ecbcbb1 100644
+--- a/crates/provider-hilan/src/config.rs
++++ b/crates/provider-hilan/src/config.rs
+@@ -216,6 +216,9 @@ impl Config {
+ }
+ 
+ pub fn config_dir() -> PathBuf {
++    if let Ok(directory) = std::env::var("SHAON_CONFIG_DIR") {
++        return PathBuf::from(directory);
++    }
+     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+     PathBuf::from(home).join(".shaon")
+ }
+diff --git a/crates/shaon-mcp/src/lib.rs b/crates/shaon-mcp/src/lib.rs
+index a76fb9d..1457b3c 100644
+--- a/crates/shaon-mcp/src/lib.rs
++++ b/crates/shaon-mcp/src/lib.rs
+@@ -54,6 +54,80 @@ impl From<ProviderError> for ToolError {
+ // Request schemas
+ // ---------------------------------------------------------------------------
+ 
++#[derive(Debug, Deserialize, schemars::JsonSchema)]
++#[serde(deny_unknown_fields)]
++pub struct UpdateParam {
++    pub date: String,
++    pub entry: Option<String>,
++    pub exit: Option<String>,
++    pub attendance_type: Option<String>,
++    pub execute: Option<bool>,
++}
++
++#[derive(Debug, Deserialize, schemars::JsonSchema)]
++#[serde(deny_unknown_fields)]
++pub struct TypeUpdateParam {
++    pub date: String,
++    pub attendance_type: String,
++    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
++    pub expected: serde_json::Value,
++    pub execute: Option<bool>,
++}
++
++#[derive(Debug, Deserialize, schemars::JsonSchema)]
++#[serde(deny_unknown_fields)]
++pub struct TimeUpdateParam {
++    pub date: String,
++    pub entry: String,
++    pub exit: String,
++    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
++    pub expected: serde_json::Value,
++    pub execute: Option<bool>,
++}
++
++fn partial_change(req: &UpdateParam) -> Result<AttendanceChange, ToolError> {
++    if req.entry.is_none() && req.exit.is_none() && req.attendance_type.is_none() {
++        return Err(ToolError::new(
++            "empty_change",
++            "Provide at least one attendance field",
++        ));
++    }
++    for time in [&req.entry, &req.exit].into_iter().flatten() {
++        if chrono::NaiveTime::parse_from_str(time, "%H:%M").is_err() || time.len() != 5 {
++            return Err(ToolError::new("invalid_time", "Use HH:MM"));
++        }
++    }
++    Ok(AttendanceChange {
++        date: parse_date(&req.date)?,
++        attendance_type_code: req.attendance_type.clone(),
++        use_default_attendance_type: false,
++        entry_time: req.entry.clone(),
++        exit_time: req.exit.clone(),
++        comment: None,
++        clear_entry: false,
++        clear_exit: false,
++        clear_comment: false,
++    })
++}
++
++#[derive(Debug, Deserialize, schemars::JsonSchema)]
++#[serde(deny_unknown_fields)]
++pub struct DayParam {
++    pub date: String,
++}
++
++#[derive(Debug, Deserialize, schemars::JsonSchema)]
++#[serde(deny_unknown_fields)]
++pub struct AddParam {
++    pub date: String,
++    pub entry: String,
++    pub exit: String,
++    pub attendance_type: String,
++    #[schemars(with = "std::collections::BTreeMap<String, serde_json::Value>")]
++    pub expected: serde_json::Value,
++    pub leave_kind: Option<String>,
++}
++
+ #[derive(Debug, Deserialize, schemars::JsonSchema)]
+ pub struct MonthParam {
+     #[schemars(description = "Month in YYYY-MM format")]
+@@ -643,12 +717,265 @@ fn write_bytes_to_path(path: &Path, bytes: &[u8]) -> Result<(), ToolError> {
+     })
+ }
+ 
++fn safe_add_error(error: anyhow::Error) -> ToolError {
++    let code = error
++        .chain()
++        .filter_map(|e| match e.to_string().as_str() {
++            "add_pre_validation" => Some("add_pre_validation"),
++            "add_pre_bootstrap" => Some("add_pre_bootstrap"),
++            "add_pre_selection" => Some("add_pre_selection"),
++            "add_pre_identity" => Some("add_pre_identity"),
++            "add_pre_snapshot" => Some("add_pre_snapshot"),
++            "add_pre_stale" => Some("add_pre_stale"),
++            "add_pre_fields" => Some("add_pre_fields"),
++            "add_pre_save_control" => Some("add_pre_save_control"),
++            "add_pre_type" => Some("add_pre_type"),
++            "add_pre_form_state" => Some("add_pre_form_state"),
++            "add_pre_dirty" => Some("add_pre_dirty"),
++            "add_pre_row_shape" => Some("add_pre_row_shape"),
++            "add_post_save" => Some("add_post_save"),
++            "add_post_readback" => Some("add_post_readback"),
++            "add_post_verify" => Some("add_post_verify"),
++            _ => None,
++        })
++        .last();
++    let safe = safe_diagnostic_error(error);
++    if safe.message == "authentication failed" {
++        return if let Some(code) = code {
++            ToolError::new(code, "authentication failed")
++        } else {
++            safe
++        };
++    }
++    if let Some(code) = code {
++        return ToolError::new(code, code);
++    }
++    ToolError::new(
++        "add_reconcile_required",
++        "ADD outcome requires reconciliation",
++    )
++}
++
++fn safe_diagnostic_error(error: anyhow::Error) -> ToolError {
++    let message = format!("{error:#}").to_ascii_lowercase();
++    let auth = [
++        "login",
++        "password",
++        "authentication",
++        "captcha",
++        "forbidden",
++        "403",
++        "401",
++        "unauthorized",
++        "otp",
++    ]
++    .iter()
++    .any(|word| message.contains(word));
++    let stage = [
++        "diagnostic_bootstrap",
++        "diagnostic_selection",
++        "diagnostic_parse",
++        "diagnostic_asset_page",
++        "diagnostic_asset_fetch",
++        "diagnostic_bounds",
++    ]
++    .into_iter()
++    .find(|stage| error.chain().any(|cause| cause.to_string() == *stage));
++    ToolError::new(
++        if auth {
++            "diagnostic_failed"
++        } else {
++            stage.unwrap_or("diagnostic_failed")
++        },
++        if auth {
++            "authentication failed"
++        } else {
++            "Selected-day evidence missing, mismatched or outside bounds"
++        },
++    )
++}
++
++fn safe_type_update_error(error: anyhow::Error) -> ToolError {
++    let code = [
++        "update_pre_bootstrap",
++        "update_pre_selection",
++        "update_pre_identity",
++        "update_pre_snapshot",
++        "update_pre_stale",
++        "update_pre_row",
++        "update_pre_form",
++        "update_pre_type",
++        "update_post_save",
++        "update_post_rejected",
++    ]
++    .into_iter()
++    .rev()
++    .find(|code| error.chain().any(|cause| cause.to_string() == *code))
++    .unwrap_or("update_failed");
++    // Never expose server warnings, ASP.NET response bodies, or credentials.
++    let safe = safe_diagnostic_error(error);
++    ToolError::new(
++        code,
++        if safe.message == "authentication failed" {
++            "authentication failed"
++        } else {
++            code
++        },
++    )
++}
++
+ // ---------------------------------------------------------------------------
+ // Tool implementations
+ // ---------------------------------------------------------------------------
+ 
+ #[tool_router]
+ impl ShaonMcpServer {
++    #[tool(
++        description = "Bounded read-only selected-day diagnostic; reports observed identities and controls without HTML or secrets. Does not establish append support."
++    )]
++    async fn shaon_day_diagnostic(&self, Parameters(req): Parameters<DayParam>) -> String {
++        json_or_error(|| async {
++            let date = parse_date(&req.date)?;
++            let mut provider = new_provider().await?;
++            provider_hilan::attendance::diagnostic::read(provider.client_mut(), date)
++                .await
++                .map_err(safe_diagnostic_error)
++        })
++        .await
++    }
++
++    #[tool(
++        description = "Read complete authoritative selected-day RowData and independently reconcile every DOM interval, preserving multiplicity. Read-only; rejects ambiguous or unsupported shapes."
++    )]
++    async fn shaon_day_exact(&self, Parameters(req): Parameters<DayParam>) -> String {
++        json_or_error(|| async {
++            let date = parse_date(&req.date)?;
++            let mut provider = new_provider().await?;
++            provider_hilan::attendance::exact::read(provider.client_mut(), date)
++                .await
++                .map_err(safe_diagnostic_error)
++        })
++        .await
++    }
++
++    #[tool(
++        description = "Single non-retryable additive save with full expected exact-day snapshot. Caller must first durably journal and fence the authenticated foreground owner's explicit request. Never retries, deletes or replaces rows."
++    )]
++    async fn shaon_add(&self, Parameters(req): Parameters<AddParam>) -> String {
++        json_or_error(|| async {
++            let date = parse_date(&req.date)?;
++            let desired = provider_hilan::attendance::additive::Addition {
++                entry: req.entry,
++                exit: req.exit,
++                kind: req.attendance_type,
++                leave_kind: req.leave_kind,
++            };
++            let mut provider = new_provider().await?;
++            let result = provider_hilan::attendance::additive::append(
++                provider.client_mut(),
++                date,
++                &req.expected,
++                &desired,
++            )
++            .await;
++            result.map_err(safe_add_error)
++        })
++        .await
++    }
++
++    #[tool(
++        description = "READ ONLY: fresh selected-day bootstrap, exact snapshot and additive form field validation. Never submits a save."
++    )]
++    async fn shaon_add_preflight(&self, Parameters(req): Parameters<AddParam>) -> String {
++        json_or_error(|| async {
++            let date = parse_date(&req.date)?;
++            let desired = provider_hilan::attendance::additive::Addition {
++                entry: req.entry,
++                exit: req.exit,
++                kind: req.attendance_type,
++                leave_kind: req.leave_kind,
++            };
++            let mut provider = new_provider().await?;
++            provider_hilan::attendance::additive::preflight(
++                provider.client_mut(),
++                date,
++                &req.expected,
++                &desired,
++            )
++            .await
++            .map_err(safe_add_error)
++        })
++        .await
++    }
++
++    #[tool(
++        description = "Read one exact editable date's selected detail form with complete entry and exit fields. Refuses ambiguous multi-row days."
++    )]
++    async fn shaon_day(&self, Parameters(req): Parameters<DayParam>) -> String {
++        json_or_error(|| async {
++            let mut provider = new_provider().await?;
++            let day =
++                provider_hilan::attendance::read_day(provider.client_mut(), parse_date(&req.date)?)
++                    .await
++                    .map_err(|error| ToolError::new("day_read_failed", error.to_string()))?;
++            Ok(serde_json::json!({"days": [day]}))
++        })
++        .await
++    }
++
++    #[tool(
++        description = "Update explicitly supplied fields on one date; preserve omitted fields. Preview by default. The authenticated owner must authorize execution."
++    )]
++    async fn shaon_update(&self, Parameters(req): Parameters<UpdateParam>) -> String {
++        json_or_error(|| async {
++            let mut provider = new_provider().await?;
++            let change = partial_change(&req)?;
++            let preview = provider
++                .submit_day(&change, write_mode(req.execute.unwrap_or(false)))
++                .await
++                .map_err(ToolError::from)?;
++            Ok(serde_json::json!({"executed": preview.executed}))
++        })
++        .await
++    }
++
++    #[tool(
++        description = "Preview by default. For an explicitly approved, durably fenced edit, submit at most one in-place attendance type change against one existing timed report and a full expected exact-day snapshot. Independently verify the result."
++    )]
++    async fn shaon_update_type(&self, Parameters(req): Parameters<TypeUpdateParam>) -> String {
++        json_or_error(|| async {
++            let day = parse_date(&req.date)?;
++            let mut provider = new_provider().await?;
++            provider_hilan::attendance::type_update::update(
++                provider.client_mut(),
++                day,
++                &req.attendance_type,
++                &req.expected,
++                req.execute.unwrap_or(false),
++            )
++            .await
++            .map_err(safe_type_update_error)
++        })
++        .await
++    }
++
++    #[tool(
++        description = "Preview or update the exact times of one existing report. Requires the full expected selected-day snapshot. Never rewrites the attendance type or adds/deletes a row."
++    )]
++    async fn shaon_update_times(&self, Parameters(req): Parameters<TimeUpdateParam>) -> String {
++        json_or_error(|| async {
++            let day = parse_date(&req.date)?;
++            let mut provider = new_provider().await?;
++            provider_hilan::attendance::type_update::update_times(
++                provider.client_mut(), day, &req.entry, &req.exit, &req.expected,
++                req.execute.unwrap_or(false),
++            )
++            .await
++            .map_err(safe_type_update_error)
++        })
++        .await
++    }
++
+     #[tool(
+         description = "Get attendance calendar for a month. Returns { month, employee_id, days[] } where each day includes date, day_name, entry_time, exit_time, attendance_type, total_hours, has_error, error_message, and source."
+     )]
+@@ -1088,6 +1415,21 @@ mod tests {
+     use hr_core::{AttendanceSource, CalendarDay, MonthCalendar, UserIdentity};
+     use std::collections::BTreeMap;
+ 
++    #[test]
++    fn add_schema_requires_explicit_fields_and_complete_snapshot_argument() {
++        let value = serde_json::json!({"date":"2026-11-05", "entry":"09:00", "exit":"17:00", "attendance_type":"0", "expected":{"identity":{"employee":27,"user":"27001","date":"2026-11-05"},"rows":[],"intervals":[]}});
++        let parsed: AddParam = serde_json::from_value(value.clone()).unwrap();
++        assert_eq!(parsed.expected, value["expected"]);
++        for field in ["entry", "exit", "attendance_type", "expected"] {
++            let mut bad = value.clone();
++            bad.as_object_mut().unwrap().remove(field);
++            assert!(serde_json::from_value::<AddParam>(bad).is_err());
++        }
++        let mut bad = value;
++        bad["execute"] = serde_json::json!(false);
++        assert!(serde_json::from_value::<AddParam>(bad).is_err());
++    }
++
+     #[test]
+     fn get_info_reports_shaon_identity() {
+         let info = ShaonMcpServer::new().get_info();
+@@ -1215,3 +1557,132 @@ mod tests {
+         assert_eq!(value["suggested_actions"][1]["from"], "2026-04-09");
+     }
+ }
++
++#[cfg(test)]
++mod integration_tests {
++    use super::*;
++    #[test]
++    fn partial_write_preserves_omitted_fields_and_type() {
++        let req = UpdateParam {
++            date: "2026-11-06".into(),
++            entry: Some("09:05".into()),
++            exit: None,
++            attendance_type: None,
++            execute: None,
++        };
++        let change = partial_change(&req).unwrap();
++        assert!(!change.use_default_attendance_type);
++        assert!(!change.clear_exit);
++        assert!(change.exit_time.is_none());
++        assert!(change.attendance_type_code.is_none());
++        assert_eq!(change.entry_time.as_deref(), Some("09:05"));
++    }
++    #[test]
++    fn invalid_time_is_rejected() {
++        let req = UpdateParam {
++            date: "2026-11-06".into(),
++            entry: Some("25:01".into()),
++            exit: None,
++            attendance_type: None,
++            execute: None,
++        };
++        assert!(partial_change(&req).is_err());
++    }
++}
++
++#[cfg(test)]
++mod diagnostic_error_tests {
++    use super::*;
++    #[test]
++    fn diagnostic_stage_codes_are_fixed_and_do_not_leak() {
++        for stage in [
++            "bootstrap",
++            "selection",
++            "parse",
++            "asset_page",
++            "asset_fetch",
++            "bounds",
++        ] {
++            let error = safe_diagnostic_error(
++                anyhow::anyhow!("SECRET").context(format!("diagnostic_{stage}")),
++            );
++            assert_eq!(error.code, format!("diagnostic_{stage}"));
++            assert!(!format!("{error:?}").contains("SECRET"));
++        }
++        let error = safe_diagnostic_error(anyhow::anyhow!("diagnostic_SECRET"));
++        assert_eq!(error.code, "diagnostic_failed");
++        let error =
++            safe_diagnostic_error(anyhow::anyhow!("HTTP 403 SECRET").context("diagnostic_parse"));
++        assert_eq!(error.code, "diagnostic_failed");
++        assert_eq!(error.message, "authentication failed");
++    }
++    #[test]
++    fn diagnostic_preserves_only_safe_auth_classification() {
++        for message in [
++            "login failed SECRET",
++            "HTTP 403 SECRET",
++            "HTTP 401 SECRET",
++            "unauthorized SECRET",
++            "captcha SECRET",
++            "password SECRET",
++            "OTP SECRET",
++        ] {
++            let error = safe_diagnostic_error(anyhow::anyhow!(message));
++            let text = format!("{error:?}");
++            assert!(text.contains("authentication failed"));
++            assert!(!text.contains("SECRET"));
++        }
++        let error = safe_diagnostic_error(anyhow::anyhow!("malformed interval SECRET"));
++        assert!(!format!("{error:?}").contains("SECRET"));
++        assert!(!format!("{error:?}").contains("authentication failed"));
++    }
++    #[test]
++    fn additive_errors_preserve_safe_pre_and_post_phases_and_auth_pause() {
++        for code in [
++            "add_pre_save_control",
++            "add_pre_type",
++            "add_post_save",
++            "add_post_readback",
++            "add_post_verify",
++        ] {
++            let error = safe_add_error(anyhow::anyhow!("PRIVATE_PROVIDER_DATA").context(code));
++            assert_eq!(error.code, code);
++            assert_eq!(error.message, code);
++        }
++        let error =
++            safe_add_error(anyhow::anyhow!("HTTP 403 PRIVATE").context("add_pre_bootstrap"));
++        assert_eq!(error.message, "authentication failed");
++        assert_eq!(error.code, "add_pre_bootstrap");
++        let error = safe_add_error(anyhow::anyhow!("PRIVATE"));
++        assert_eq!(error.code, "add_reconcile_required");
++    }
++
++    #[test]
++    fn type_update_errors_keep_only_fixed_stage_and_auth_classification() {
++        let error = safe_type_update_error(
++            anyhow::anyhow!("PRIVATE_PROVIDER_DATA")
++                .context("update_pre_type")
++                .context("update_pre_form"),
++        );
++        assert_eq!(error.code, "update_pre_type");
++        assert_eq!(error.message, "update_pre_type");
++        let error = safe_type_update_error(
++            anyhow::anyhow!("HTTP 403 PRIVATE_PROVIDER_DATA").context("update_post_save"),
++        );
++        assert_eq!(error.code, "update_post_save");
++        assert_eq!(error.message, "authentication failed");
++        let error = safe_type_update_error(anyhow::anyhow!("update_PRIVATE_PROVIDER_DATA"));
++        assert_eq!(error.code, "update_failed");
++        assert_eq!(error.message, "update_failed");
++    }
++
++    #[test]
++    fn exact_snapshot_input_uses_an_object_schema_for_mcp_clients() {
++        for schema in [
++            rmcp::schemars::schema_for!(TypeUpdateParam),
++            rmcp::schemars::schema_for!(AddParam),
++        ] {
++            assert_eq!(schema.as_value()["properties"]["expected"]["type"], "object");
++        }
++    }
++}

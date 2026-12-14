@@ -1,0 +1,212 @@
+diff --git a/README.md b/README.md
+index 2134dc8..3e1315c 100644
+--- a/README.md
++++ b/README.md
+@@ -410,3 +410,5 @@ both invoke.
+ ## License
+ 
+ [MIT](./LICENSE)
++
++This integration adds the read-only `getLeaveBalances` tool, including the displayed reporting period and explicit unknown units.
+diff --git a/src/mcp/Server.ts b/src/mcp/Server.ts
+index 6f407f3..64419b7 100644
+--- a/src/mcp/Server.ts
++++ b/src/mcp/Server.ts
+@@ -108,6 +108,8 @@ class Server {
+   }
+ 
+   private setupTools() {
++    this.registerTool('getLeaveBalances', async () => this.withDb(async () => ({success: true, data: await this.tenantService.getLeaveBalances(await this.resolveTenant())})), {description: 'Read leave balances with the displayed reporting period. No attendance changes.', inputSchema: {}});
++
+     this.registerTool(
+       'dismissUpdateNotice',
+       async (params: Record<string, unknown>) => {
+diff --git a/src/services/HilanClient.ts b/src/services/HilanClient.ts
+index 9e17dde..f3aa440 100644
+--- a/src/services/HilanClient.ts
++++ b/src/services/HilanClient.ts
+@@ -278,7 +278,9 @@ export class HilanClient {
+       const page = await context.newPage();
+ 
+       try {
+-        await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
++        const landing = await page.goto(`${baseUrl}/login`, { waitUntil: 'networkidle' });
++        if (!landing?.ok()) throw new HilanLoginError(`Authentication page unavailable (HTTP ${landing?.status() ?? 'unknown'}). Pause login attempts.`);
++        if (await page.locator('#user_nm').count() !== 1) throw new HilanLoginError('Authentication form changed. Interactive login is required.');
+ 
+         for (const [id, value] of Object.entries(fields)) {
+           await page.fill(`#${cssEscapeId(id)}`, value);
+diff --git a/src/services/TenantService.ts b/src/services/TenantService.ts
+index 3f44436..2754953 100644
+--- a/src/services/TenantService.ts
++++ b/src/services/TenantService.ts
+@@ -1,8 +1,9 @@
++import { parseLeaveRow } from '../utils/leaveBalances.js';
+ import { existsSync, mkdirSync } from 'fs';
+ import { join } from 'path';
+ import type { BrowserContext } from 'playwright';
+ import { SQLiteDatabaseService, getPdfStoragePath } from './DatabaseService.js';
+-import { HilanClient, HilanLoginError } from './HilanClient.js';
++import { HilanClient, HilanLoginError, normalizeBaseUrl } from './HilanClient.js';
+ import { redactError } from '../utils/redact.js';
+ import type {
+   Form106InitialDataResponse,
+@@ -386,6 +387,36 @@ export class TenantService {
+    * `PersonalDetailsApiapi.asmx/GetInitialData`'s response, stripping out
+    * the large `Constants`/`Images`/`Enums` UI-localization dictionaries.
+    */
++  public getLeaveBalances(subdomain: string): Promise<Record<string, unknown>> {
++    return this.runExclusive(subdomain, async () => {
++      const context = await this.ensureLoggedIn(subdomain);
++      const page = await context.newPage();
++      try {
++        if (!/^[a-z0-9-]+$/.test(subdomain)) throw new Error('Invalid leave tenant');
++        await page.goto(normalizeBaseUrl(subdomain) + '/Hilannetv2/ng/attendance/absences', {waitUntil: 'networkidle'});
++        const select = page.getByRole('combobox').first();
++        const options = await select.locator('option').evaluateAll(nodes => nodes.map(n => ({value: (n as HTMLOptionElement).value, label: n.textContent?.trim() || ''})));
++        if (!options.length || options.length > 20) throw new Error('Unexpected leave categories');
++        const balances: Record<string, unknown>[] = [];
++        for (const option of options) {
++          if (await select.inputValue() !== option.value) {
++            await select.selectOption(option.value);
++            await page.waitForLoadState('networkidle');
++            await page.waitForTimeout(1500);
++            await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
++            if (await select.inputValue() !== option.value) throw new Error('Leave category changed during read');
++          }
++          const headers = await page.getByRole('columnheader').allTextContents();
++          const rows = await page.locator('table tbody tr').evaluateAll(nodes => nodes.map(n => Array.from(n.querySelectorAll('td')).map(c => c.textContent?.trim() || '')));
++          const latest = parseLeaveRow(headers, rows);
++          balances.push({kind: option.label, ...latest});
++        }
++        if (!balances.some(b => b.available === true)) throw new Error('Unknown leave table');
++        return {available: true, source: 'Hilan absence balances', balances};
++      } finally { await page.close(); }
++    });
++  }
++
+   public getPersonalDetails(subdomain: string): Promise<Record<string, unknown>> {
+     return this.runExclusive(subdomain, async () => {
+       const context = await this.ensureLoggedIn(subdomain);
+@@ -448,15 +479,18 @@ export class TenantService {
+     let pdfLink = initial.PdfViewLink ?? null;
+     let selectedYear = year ?? initial.SelectedYear ?? (initial.Dates?.[0] ?? 'unknown');
+ 
+-    if (year && employeeId !== null) {
++    if (year) {
++      if (employeeId === null) throw new HilanLoginError('Cannot verify Form 106 employee identity');
+       const changed = await HilanClient.callAsmx<Form106InitialDataResponse>(
+         subdomain,
+         context,
+         'Form106Apiapi.asmx/EmployeeChanged',
+         { selectedYear: year, employeeId }
+       );
+-      pdfLink = changed.PdfViewLink ?? pdfLink;
+-      selectedYear = changed.SelectedYear ?? year;
++      if (String(changed.SelectedYear ?? '') !== year || !changed.PdfViewLink)
++        throw new Error('Requested Form 106 year is unavailable or unverified');
++      pdfLink = changed.PdfViewLink;
++      selectedYear = year;
+     }
+ 
+     let pdfPath: string | null = null;
+diff --git a/src/tests/form106Identity.test.ts b/src/tests/form106Identity.test.ts
+new file mode 100644
+index 0000000..85fd0c3
+--- /dev/null
++++ b/src/tests/form106Identity.test.ts
+@@ -0,0 +1,20 @@
++import {it,expect,vi,afterEach} from 'vitest';
++import {TenantService} from '../services/TenantService.js';
++import {HilanClient} from '../services/HilanClient.js';
++import type {SQLiteDatabaseService} from '../services/DatabaseService.js';
++import type {BrowserContext} from 'playwright';
++afterEach(()=>vi.restoreAllMocks());
++it.each([
++  {SelectedYear:'2025'},
++  {SelectedYear:'2024',PdfViewLink:'old.pdf'},
++  {PdfViewLink:'unknown.pdf'},
++])('never relabels a default or unverified Form 106 as the requested year: %j',async(changed)=>{
++  const db={getTenant:async()=>({employee_id:'00001234'}),upsertForm106:vi.fn()};
++  const svc=new TenantService(db as unknown as SQLiteDatabaseService);
++  vi.spyOn(svc,'ensureLoggedIn').mockResolvedValue({} as BrowserContext);
++  vi.spyOn(HilanClient,'callAsmx').mockResolvedValueOnce({SelectedYear:'2024',PdfViewLink:'default.pdf'}).mockResolvedValueOnce(changed);
++  const download=vi.spyOn(HilanClient,'downloadPdf');
++  await expect(svc.syncForm106('demo-tenant','2025')).rejects.toThrow('unavailable or unverified');
++  expect(download).not.toHaveBeenCalled();
++  expect(db.upsertForm106).not.toHaveBeenCalled();
++});
+diff --git a/src/tests/leaveBalances.test.ts b/src/tests/leaveBalances.test.ts
+new file mode 100644
+index 0000000..f3010f1
+--- /dev/null
++++ b/src/tests/leaveBalances.test.ts
+@@ -0,0 +1,8 @@
++import {describe,it,expect} from 'vitest';
++import {parseLeaveRow} from '../utils/leaveBalances.js';
++describe('leave table',()=>{
++ const headers=['תאריך','יתרה חדשה','זכות','ניצול','יתרה קודמת','מכסה שנתית'];
++ it('uses newest period, ignores totals and preserves unknown units',()=>{expect(parseLeaveRow(headers,[['12/2025','5','2','0','3','20'],['01/2026','7','2','0','5','20'],['total','','','','','']])).toMatchObject({period:'01/2026',balance:7,unit:null});});
++ it('marks changed headers unavailable without inventing values',()=>expect(parseLeaveRow(['other'],[])).toMatchObject({available:false,reason:'unsupported-table'}));
++ it('does not invent missing balances',()=>expect(parseLeaveRow(headers,[])).toEqual({available:false}));
++});
+diff --git a/src/tests/leaveReader.test.ts b/src/tests/leaveReader.test.ts
+new file mode 100644
+index 0000000..444c136
+--- /dev/null
++++ b/src/tests/leaveReader.test.ts
+@@ -0,0 +1,37 @@
++import { describe, it, expect, vi } from 'vitest';
++import { chromium } from 'playwright';
++import { TenantService } from '../services/TenantService.js';
++import type { SQLiteDatabaseService } from '../services/DatabaseService.js';
++import { HilanClient } from '../services/HilanClient.js';
++
++describe('Synthetic leave reader', () => {
++  it('reads each rendered category, including categories switched entirely in the browser', async () => {
++    const browser = await chromium.launch({headless: true});
++    const context = await browser.newContext();
++    await context.route('**/*', route => route.fulfill({contentType:'text/html; charset=utf-8', body:`
++      <select><option value="vacation">חופשה</option><option value="sick">מחלה</option></select>
++      <table><thead><tr>${['תאריך','יתרה חדשה','זכות','ניצול','יתרה קודמת','מכסה שנתית'].map(h=>'<th>'+h+'</th>').join('')}</tr></thead>
++      <tbody><tr><td>10/2026</td><td id="balance">15</td><td>2</td><td>1</td><td>14</td><td>24</td></tr></tbody></table>
++      <script>document.querySelector('select').addEventListener('change',()=>requestAnimationFrame(()=>document.querySelector('#balance').textContent='50'));</script>
++    `}));
++    const service = new TenantService({} as SQLiteDatabaseService);
++    vi.spyOn(service, 'ensureLoggedIn').mockResolvedValue(context);
++    try {
++      const result = await service.getLeaveBalances('demo-tenant');
++      expect(result.balances).toMatchObject([{kind:'חופשה',period:'10/2026',balance:15},{kind:'מחלה',period:'10/2026',balance:50}]);
++    } finally { await browser.close(); }
++  });
++  it('stops before filling credentials on a forbidden sign-in page', async () => {
++    const fill = vi.fn();
++    const close = vi.fn(async () => {});
++    const launch = vi.spyOn(chromium, 'launch').mockResolvedValue({
++      newContext: async () => ({newPage:async()=>({goto:async()=>({ok:()=>false,status:()=>403}),fill}),close}),
++      close: async()=>{},
++    } as any);
++    try {
++      await expect(HilanClient.login('demo-tenant',{user_nm:'test',password_nm:'secret'},vi.fn())).rejects.toThrow('HTTP 403');
++      expect(fill).not.toHaveBeenCalled();
++      expect(close).toHaveBeenCalledOnce();
++    } finally { await HilanClient.shutdown(); launch.mockRestore(); }
++  });
++});
+diff --git a/src/utils/leaveBalances.ts b/src/utils/leaveBalances.ts
+new file mode 100644
+index 0000000..6eb5a50
+--- /dev/null
++++ b/src/utils/leaveBalances.ts
+@@ -0,0 +1,11 @@
++export function parseLeaveRow(headers: string[], rows: string[][]): Record<string, unknown> {
++  const normalize = (s: string) => s.replace(/\s+/g, ' ').trim();
++  const expected = ['תאריך', 'יתרה חדשה', 'זכות', 'ניצול', 'יתרה קודמת', 'מכסה שנתית'];
++  if (headers.length !== 6 || expected.some((label, index) => normalize(headers[index]) !== label)) return {available: false, reason: 'unsupported-table', headers: headers.map(normalize)};
++  const candidates = rows.filter(r => r.length === 6 && /^(0[1-9]|1[0-2])\/20\d{2}$/.test(r[0]));
++  candidates.sort((a,b) => (b[0].slice(3)+b[0].slice(0,2)).localeCompare(a[0].slice(3)+a[0].slice(0,2)));
++  if (!candidates.length) return {available: false};
++  const row = candidates[0];
++  const number = (s: string) => { const v=s.replace(/,/g,'').trim(); if (!/^-?\d+(\.\d+)?$/.test(v)) return null; return Number(v); };
++  return {available: true, period: row[0], balance: number(row[1]), credited: number(row[2]), used: number(row[3]), previous: number(row[4]), annualQuota: number(row[5]), unit: null};
++}

@@ -1,0 +1,7 @@
+.git
+node_modules
+*.zip
+test
+.env*
+*.sqlite*
+*.key
