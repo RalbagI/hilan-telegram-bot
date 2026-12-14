@@ -45,9 +45,14 @@ async function init(s){
   const telegram=new Telegram(token);
   const bot=await telegram.call('getMe');
   const hook=await telegram.call('getWebhookInfo');
-  if(hook.url)throw Error('Use a dedicated bot without a webhook');
+  if(!bot?.is_bot||!Number.isSafeInteger(bot.id)||!/^\w{5,64}$/.test(bot.username??'')||!hook||typeof hook.url!=='string'||hook.url)
+    throw Error('Use a dedicated bot without a webhook');
   const old=s.get('config');
   if(old&&(old.botId!==bot.id||old.employee!==employee||old.employer!==employer))throw Error('Use a fresh data directory for a different bot or employee');
+  // Freeze existing write approvals before starting any file or provider credential change.
+  // If setup is interrupted, it must not leave old approvals usable with new credentials.
+  const approvalEpoch=randomBytes(16).toString('hex');
+  if(old)s.set('config',{...old,writes:false,review:false,alerts:false,pdfSharing:false,approvalEpoch});
   saveHilanSecrets(data,employee,password,employer);
   const docsBackend=path.join(backends,'documents/dist');
   let documents=false;
@@ -71,7 +76,7 @@ async function init(s){
   }
   const pairCode=old?.owner?null:randomBytes(12).toString('hex');
   s.set('config',{token,employee,employer,botId:bot.id,documents,tenant:documents?tenant:null,owner:old?.owner??null,providerIdentity:old?.providerIdentity??null,
-    pairCode,pairExpires:pairCode?Date.now()+600_000:0,writes:false,review:false,alerts:false,pdfSharing:false,approvalEpoch:randomBytes(16).toString('hex')});
+    pairCode,pairExpires:pairCode?Date.now()+600_000:0,writes:false,review:false,alerts:false,pdfSharing:false,approvalEpoch});
   console.log(pairCode?`Open @${bot.username} privately and send /start ${pairCode} within 10 minutes. Writes are off.`:'Setup refreshed. Existing pairing preserved; writes are off.');
 }
 function verifyPdf(file,tenant){

@@ -324,3 +324,34 @@ test('eligible leave opens a distinct exact preview and still needs approval',as
   assert.equal(x.writes[0][1].leave_kind,'sick');
   assert.match(x.sent.at(-1).text,/אומת/);
 });
+
+test('disabling scheduled review revokes an outstanding review approval without blocking manual approvals', async t=>{
+  const x=fixture(t);
+  await x.bot.daily();
+  const proposed=x.sent[0];
+  await x.bot.update(x.msg('/review off'));
+  await x.bot.update(x.click(proposed,'ok'));
+  await x.bot.update(x.msg('/review on'));
+  await x.bot.update(x.click(proposed,'ok'));
+  assert.equal(x.writes.length,0);
+  await x.bot.update(x.msg('/fix '+day+' 08:00 16:00'));
+  await x.bot.update(x.click(x.sent.at(-1)));
+  assert.equal(x.writes.length,1);
+});
+
+test('an inaccessible Telegram preview cannot authorize a write', async t=>{
+  const x=fixture(t);
+  await x.bot.update(x.msg('/fix '+day+' 08:00 16:00'));
+  const cb=x.click(x.sent[0]);
+  cb.callback_query.message.date=0;
+  await x.bot.update(cb);
+  assert.equal(x.writes.length,0);
+});
+
+test('a response without a real message id does not create an approvable action', async t=>{
+  const x=fixture(t);
+  x.bot.t.send=async()=>({});
+  await assert.rejects(x.bot.daily(), /preview delivery was not verified/);
+  await x.bot.daily();
+  assert.equal(x.writes.length,0);
+});

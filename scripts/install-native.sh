@@ -9,7 +9,7 @@ provider_key="${HILAN_CREDENTIAL_KEY:-$(dirname -- "$key")/provider.key}"
 node_bin="$(command -v node)"
 for bin in cargo git npm flock systemctl; do command -v "$bin" >/dev/null || { echo "Missing prerequisite: $bin" >&2; exit 1; }; done
 "$node_bin" -e 'if(+process.versions.node.split(".")[0]<24)process.exit(1)'
-[[ "$app:$data:$key:$provider_key:$node_bin" != *%* && "$app:$data:$key:$provider_key:$node_bin" != *\"* && "$app:$data:$key:$provider_key:$node_bin" != *\\* && "$app:$data:$key:$provider_key:$node_bin" != *$'\n'* ]] || { echo 'Unsupported install path' >&2; exit 1; }
+[[ "$app:$data:$key:$provider_key:$node_bin" != *%* && "$app:$data:$key:$provider_key:$node_bin" != *\"* && "$app:$data:$key:$provider_key:$node_bin" != *\\* && "$app:$data:$key:$provider_key:$node_bin" != *'$'* && "$app:$data:$key:$provider_key:$node_bin" != *$'\r'* && "$app:$data:$key:$provider_key:$node_bin" != *$'\n'* ]] || { echo 'Unsupported install path' >&2; exit 1; }
 [[ "$data" = /* && "$key" = /* && "$provider_key" = /* ]] || { echo "State and key paths must be absolute" >&2; exit 1; }
 mkdir -p "$data" "$HOME/.config/systemd/user"
 npm ci --omit=dev --ignore-scripts

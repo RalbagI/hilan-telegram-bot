@@ -23,6 +23,12 @@ export class Store {
     this.key = readFileSync(keyFile);
     if (this.key.length !== 32) throw new StateKeyError('Invalid state key. Restore the original 32-byte key.');
     mkdirSync(dir, {recursive: true, mode: 0o700});
+    // Refuse existing symlinks, directories and special files before SQLite opens or chmods them.
+    for (const p of [file, file + '-wal', file + '-shm']) {
+      let entry;
+      try { entry = lstatSync(p); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+      if (entry && !entry.isFile()) throw new StateKeyError('State files must be regular files in a private directory.');
+    }
     this.database = new DatabaseSync(file);
     try {
       chmodSync(file, 0o600);

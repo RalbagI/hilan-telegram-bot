@@ -1,5 +1,5 @@
 import process from "node:process";
-import { applyHilanPatch } from "./hilan-patch.mjs";
+import { applyHilanPatch, assertPatchedCheckout } from "./hilan-patch.mjs";
 import console from "node:console";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, existsSync, copyFileSync, chmodSync } from "node:fs";
@@ -41,12 +41,14 @@ for (const [name, url, sha] of sources) {
   if (name === "shaon-source") {
     const patch = path.join(root, "integrations/hilan/shaon.patch");
     applyHilanPatch(checkout, patch, []);
+    assertPatchedCheckout(checkout, patch);
     run("cargo", ["build", "--locked", "--release", "-p", "shaon"], checkout);
     copyFileSync(path.join(checkout, "target/release/shaon"), path.join(dir, "shaon"));
     chmodSync(path.join(dir, "shaon"), 0o700);
   } else {
     const patch = path.join(root, "integrations/hilan/documents.patch");
     applyHilanPatch(checkout, patch, []);
+    assertPatchedCheckout(checkout, patch);
     run("npm", ["ci"], checkout);
     run("npm", ["run", "build"], checkout);
     run("npx", ["--no-install", "playwright", "install", "chromium"], checkout);

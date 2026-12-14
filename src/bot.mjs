@@ -49,6 +49,7 @@ export class Bot {
     if(cfg.owner!==user.id) return;
     if(cb) {
       await this.t.ack(cb.id).catch(()=>{});
+      if(cb.message?.date===0)return; // Telegram cannot verify the original preview content on inaccessible messages.
       try {await this.callback(cb,user.id);}catch {await this.t.send(user.id,'הפעולה לא הושלמה. בדוק את היום המדויק; לא שולחים שוב פעולה שתוצאתה אינה ידועה.');}
       return;
     }
@@ -57,16 +58,24 @@ export class Bot {
   }
   async command(owner,text,replyId){
     const normalized=/^(20\d\d-\d\d-\d\d) (\d\d:\d\d)\s*[–-]\s*(\d\d:\d\d)$/.exec(text);
-    const awaiting=normalized?this.s.get('awaiting'):undefined;
+    const slot=Number.isSafeInteger(replyId)&&replyId>0?'awaiting:'+replyId:null;
+    const fallback=normalized?this.s.get('awaiting'):undefined; // safe migration of a previously displayed prompt
+    const current=normalized&&slot?this.s.get(slot):undefined;
+    const awaiting=current??fallback;
+    const awaitingSlot=current?slot:'awaiting';
     if(normalized) {
-      if(!awaiting||awaiting.date!==normalized[1]||awaiting.expires<=+this.now()||
+      if(!this.config().review||!awaiting||
+         (awaiting.reviewEpoch??null)!==(this.config().reviewEpoch??null)||awaiting.date!==normalized[1]||awaiting.expires<=+this.now()||
          (replyId!==awaiting.message||awaiting.epoch!==(this.config().approvalEpoch??null))) throw Error('Missing request');
       text=`/add ${normalized[1]} ${normalized[2]} ${normalized[3]}`;
     }
     const [op,d,a,b,c,...extra]=text.split(/\s+/);
     if(extra.length) throw Error('Unexpected arguments');
     if(op==='/review' && ['on','off'].includes(d)&&!a) {
-      this.s.set('config',{...this.config(),review:d==='on'});
+      const cfg=this.config();
+      const enabled=d==='on';
+      this.s.set('config',{...cfg,review:enabled,
+        reviewEpoch:cfg.review===enabled?cfg.reviewEpoch??null:rand()});
       return this.t.send(owner,d==='on'?'סקירת הנוכחות היומית הופעלה.':'סקירת הנוכחות היומית כובתה.');
     }
     if(['/alerts','/pdfsharing'].includes(op)&&['on','off'].includes(d)&&!a){
@@ -121,7 +130,7 @@ export class Bot {
     }
     change.typeEvidence=typeFingerprint(types,change.type);
     const needed=await this.p.prepare(before,change);
-    if(awaiting)this.s.set('awaiting',null);
+    if(awaiting)this.s.set(awaitingSlot,null);
     if(!needed)return this.t.send(owner,'הדיווח כבר תואם לבקשה.');
     return this.deliver(owner,before,change,types);
   }
@@ -216,7 +225,7 @@ export class Bot {
   async deliver(owner,before,change,types,review){
     const date=before.identity.date;
     const key=rand(), messageState={key,owner,before,change,expires:+this.now()+ttl,status:'sending',review:!!review,
-      schema:2,epoch:this.config().approvalEpoch??null};
+      schema:2,epoch:this.config().approvalEpoch??null,reviewEpoch:this.config().reviewEpoch??null};
     const reserved=this.s.tx(()=>{
       if(this.s.get('fence:'+date)||review&&this.s.get('review:'+date))return false;
       this.s.set('action:'+key,messageState);
@@ -255,6 +264,7 @@ export class Bot {
         `מוצע: ${proposed}`,change.kind==='leave'?'אשר רק אם זו ההיעדרות בפועל.':'אשר רק אם זה תואם לדיווח בפועל.'].filter(Boolean).join('\n');
     }
     const m=await this.t.send(owner,notice,{inline_keyboard:choices.map(group=>group.map(([text,v])=>({text,callback_data:`${key}:${v}`})) )});
+    if(!Number.isSafeInteger(m?.message_id)||m.message_id<=0)throw Error('Telegram preview delivery was not verified');
     this.s.set('action:'+key,{...messageState,message:m.message_id,status:'pending',verbs:choices.flat().map(([,verb])=>verb)});
     return m;
   }
@@ -263,7 +273,9 @@ export class Bot {
     const action=key&&this.s.get('action:'+key);
     if(!action||action.schema!==2||action.epoch!==(this.config().approvalEpoch??null)||action.owner!==owner||
       action.message!==cb.message.message_id||action.status!=='pending'||action.expires<=+this.now())return;
-    if(!this.config().writes||(action.verbs&&!action.verbs.includes(verb)))return;
+    const config=this.config();
+    if(!config.writes||action.review&&(!config.review||(action.reviewEpoch??null)!==(config.reviewEpoch??null))||
+      !Array.isArray(action.verbs)||!action.verbs.includes(verb))return;
     const date=action.before.identity.date;
     if(verb==='actual'||verb==='skip'||verb==='sick'||verb==='vacation'){
       if(verb!=='skip'&&!action.review)return;
@@ -275,7 +287,8 @@ export class Bot {
       if(!accepted)return;
       if(verb==='actual'){
         const prompt=await this.t.send(owner,`השב להודעה זו עם השעות שעבדת בפועל: ${date} HH:MM–HH:MM. אפשר גם להשתמש ב־/add.`,{force_reply:true});
-        this.s.set('awaiting',{date,expires:action.expires,message:prompt.message_id,epoch:action.epoch});
+        if(!Number.isSafeInteger(prompt?.message_id)||prompt.message_id<=0)throw Error('Telegram prompt delivery was not verified');
+        this.s.set('awaiting:'+prompt.message_id,{date,expires:action.expires,message:prompt.message_id,epoch:action.epoch,reviewEpoch:action.reviewEpoch??null});
         return;
       }
       if(verb==='sick'||verb==='vacation')return this.command(owner,`/leave ${date} ${verb}`);
@@ -295,7 +308,9 @@ export class Bot {
       return this.t.send(owner,'היום השתנה. לא בוצעה שמירה.');
     }
     const claimed=this.s.tx(()=>{
-      if(this.s.get('action:'+key)?.status!=='pending'||this.s.get('fence:'+date)||action.expires<=+this.now()||!this.config().writes)return false;
+      const cfg=this.config();
+      if(this.s.get('action:'+key)?.status!=='pending'||this.s.get('fence:'+date)||action.expires<=+this.now()||
+         !cfg.writes||action.review&&(!cfg.review||(action.reviewEpoch??null)!==(cfg.reviewEpoch??null))||action.epoch!==(cfg.approvalEpoch??null))return false;
       this.s.set('action:'+key,{...action,status:needed?'submitting':'verified'});
       if(needed)this.s.set('fence:'+date,key);
       return true;
