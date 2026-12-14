@@ -10,6 +10,12 @@ export function validDay(day) {
 }
 export const validTime = t => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
 const labels={wfh:['עבודה מהבית','work from home'], sick:['מחלה','sick leave'], vacation:['חופשה','vacation']};
+export function typeFingerprint(types, code){
+  const matches=types.filter(t=>t.code===code);
+  if(matches.length!==1)throw Error('סוג הנוכחות השתנה');
+  const {name_he,name_en}=matches[0];
+  return JSON.stringify([code,typeof name_he==='string'?name_he.trim():null,typeof name_en==='string'?name_en.trim():null]);
+}
 const expected = ({identity,rows,intervals}) => ({identity,rows,intervals});
 export class Provider {
   constructor(mcp, identity) {this.mcp=mcp;this.identity=identity;}
@@ -38,7 +44,7 @@ export class Provider {
   }
   async prepare(before, change) {
     const types=await this.types();
-    if(types.filter(t=>t.code===change.type).length!==1) throw Error('סוג הנוכחות השתנה');
+    if(typeFingerprint(types,change.type)!==change.typeEvidence) throw Error('סוג הנוכחות השתנה');
     if(change.firstReport && await this.firstReport(before)!==change.firstReport) throw Error('סיווג היום השתנה');
     if(change.kind==='add'){
       if(!validTime(change.entry)||!validTime(change.exit)||change.entry>=change.exit) throw Error('טווח השעות לא תקין');
@@ -80,7 +86,8 @@ export class Provider {
     if(a.length!==1||b.length!==1||before.intervals.length!==after.intervals.length) return false;
     const oldRow=before.rows.find(r=>r.IsReportDeleted===false);
     const freshRow=after.rows.find(r=>r.IsReportDeleted===false);
-    if(!oldRow||!freshRow||oldRow.ID!==freshRow.ID)return false;
+    if(!oldRow||!freshRow||oldRow.ID!==freshRow.ID||!isDeepStrictEqual(
+      before.rows.filter(r=>r.ID!==oldRow.ID),after.rows.filter(r=>r.ID!==oldRow.ID)))return false;
     const mutable=new Set(['LastUpdate','UpdatedAt',...(change.kind==='times'?
       ['ManualEntry','ManualExit','ManualTotal']:['Symbol'])]);
     const immutable=(r)=>Object.fromEntries(Object.entries(r).filter(([k])=>!mutable.has(k)));

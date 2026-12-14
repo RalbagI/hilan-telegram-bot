@@ -1,21 +1,38 @@
-import { mkdirSync, readFileSync, writeFileSync, chmodSync, statSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, existsSync, lstatSync } from 'node:fs';
 import { randomBytes, createCipheriv, createDecipheriv } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 
+export class StateKeyError extends Error {}
+
 export class Store {
   constructor(dir, keyFile) {
-    mkdirSync(dir, {recursive:true,mode:0o700});
-    mkdirSync(path.dirname(keyFile), {recursive:true,mode:0o700});
-    try { writeFileSync(keyFile,randomBytes(32),{flag:'wx',mode:0o600}); }
-    catch (e) { if(e.code!=='EEXIST') throw e; }
-    if ((statSync(keyFile).mode & 0o077)!==0) throw Error('State key must be private');
-    this.key=readFileSync(keyFile);
-    const file=path.join(dir,'bot.sqlite');
-    this.database=new DatabaseSync(file);
-    chmodSync(file,0o600);
-    this.database.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v BLOB NOT NULL)');
-    this.get('config'); // Refuse startup if an existing store cannot be decrypted.
+    const file = path.join(dir, 'bot.sqlite');
+    if (!existsSync(keyFile)) {
+      if ([file, file + '-wal', file + '-shm'].some(p => existsSync(p))) {
+        throw new StateKeyError('The original state key is missing. Restore it from backup; no replacement key was created.');
+      }
+      mkdirSync(path.dirname(keyFile), {recursive: true, mode: 0o700});
+      try { writeFileSync(keyFile, randomBytes(32), {flag: 'wx', mode: 0o600}); }
+      catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+    const stat = lstatSync(keyFile);
+    if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
+      throw new StateKeyError('The separate state key must be a private regular file (mode 0600).');
+    }
+    this.key = readFileSync(keyFile);
+    if (this.key.length !== 32) throw new StateKeyError('Invalid state key. Restore the original 32-byte key.');
+    mkdirSync(dir, {recursive: true, mode: 0o700});
+    this.database = new DatabaseSync(file);
+    try {
+      chmodSync(file, 0o600);
+      this.database.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS state(k TEXT PRIMARY KEY,v BLOB NOT NULL)');
+      try { this.get('config'); }
+      catch { throw new StateKeyError('Stored configuration could not be decrypted. Check the original key and backup.'); }
+    } catch (e) {
+      this.database.close();
+      throw e;
+    }
   }
   get(k) {
     const b=this.database.prepare('SELECT v FROM state WHERE k=?').get(k)?.v;

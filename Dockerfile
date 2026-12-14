@@ -17,8 +17,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /opt/provider/hilan/tools/shaon /opt/provider/hilan/tools/shaon
 COPY --from=build /opt/provider/hilan/tools/documents /opt/provider/hilan/tools/documents
 COPY --from=build /opt/chromium /opt/chromium
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates util-linux && /opt/provider/hilan/tools/documents/node_modules/.bin/playwright install-deps chromium && rm -rf /var/lib/apt/lists/* && mkdir -p /state /keys && chown node:node /state /keys && chmod 700 /state /keys && chmod 755 /opt/provider/hilan/tools/shaon
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates util-linux && /opt/provider/hilan/tools/documents/node_modules/.bin/playwright install-deps chromium && rm -rf /var/lib/apt/lists/* && install -d -o node -g node -m 700 /state /keys && touch /state/.init /keys/.init && chown node:node /state/.init /keys/.init && chmod 755 /opt/provider/hilan/tools/shaon
 COPY src ./src
 USER node
-ENTRYPOINT ["flock","--nonblock","/state/run.lock","node","src/cli.mjs"]
+ENTRYPOINT ["node","src/cli.mjs"]
 CMD ["run"]

@@ -8,6 +8,7 @@ import {Bot} from '../src/bot.mjs';
 import {Provider} from '../src/provider.mjs';
 import {Telegram} from '../src/telegram.mjs';
 import {isWorkday} from '../src/calendar.mjs';
+import {HilanWriteError} from '../src/mcp.ts';
 import {exactSnapshot} from '../src/hilan-additive.ts';
 const day='2026-11-29', owner=813, freshDate=()=>new Date('2026-11-30T08:30:00Z');
 const identity={date:day,user:'19001',employee:19};
@@ -18,24 +19,26 @@ function record(entry='09:00',exit='15:00',type='2',id='aaaaaaaa-bbbb-cccc-dddd-
 }
 function snapshot(rows){
   const local=m=>new Date(Number(m.slice(6,-2))+7200_000).toISOString().slice(11,16);
-  return exactSnapshot(identity,rows,rows.map(r=>r.Symbol?{type:r.Symbol.First,entry:local(r.ManualEntry),exit:local(r.ManualExit),comment:r.Comment}:{type:'',entry:'',exit:'',comment:''}));
+  return exactSnapshot(identity,rows,rows.map(r=>r.Symbol?{type:r.Symbol.First,entry:r.ManualEntry?local(r.ManualEntry):'',exit:r.ManualExit?local(r.ManualExit):'',comment:r.Comment}:{type:'',entry:'',exit:'',comment:''}));
 }
 function fixture(t,{rows=[record()],cfg={},now=freshDate}={}){
   const dir=mkdtempSync(path.join(os.tmpdir(),'hilan-unit-'));
   const db=path.join(dir,'data'), key=path.join(dir,'key');
   let s=new Store(db,key), n=0;
   const sent=[],writes=[];
-  let lose=false, err=false;
+  let lose=false, err;
+  let types=[{code:'2',name_he:'עבודה מהבית'},{code:'3',name_he:'מחלה'},{code:'4',name_he:'חופשה'}];
   s.set('config',{owner,writes:true,review:true,...cfg});
   const mcp={async call(_provider,tool,args){
     if(tool==='shaon_day_exact') return snapshot(rows);
-    if(tool==='shaon_types') return {types:[{code: '2',name_he:'עבודה מהבית'},{code:'3',name_he:'מחלה'},{code:'4',name_he:'חופשה'}]};
+    if(tool==='shaon_types') return {types};
     if(tool==='shaon_status')return {days:[{date:day,source:'unreported',attendance_type:''}]};
     if(tool==='shaon_add'||(['shaon_update_times','shaon_update_type'].includes(tool)&&args.execute)){
       writes.push([tool,args]);
-      if(err)throw Error('Save outcome unknown');
+      if(err)throw err;
       if(tool==='shaon_add'){
         const row=record(args.entry||'09:00',args.exit||'15:00',args.attendance_type,'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff');
+        if(args.leave_kind){row.ManualEntry=null;row.ManualExit=null;}
         rows=rows[0]?.Symbol?[...rows,row]:[row];
       }else{
         rows=[{...rows[0],...(args.entry?{ManualEntry:stamp(args.entry),ManualExit:stamp(args.exit)}:{Symbol:{First:args.attendance_type}})}];
@@ -57,10 +60,10 @@ function fixture(t,{rows=[record()],cfg={},now=freshDate}={}){
   const reopen=()=>{s.close();s=new Store(db,key);return new Bot(s,p,telegram,isWorkday,now);};
   t.after(()=>{s.close();rmSync(dir,{recursive:true,force:true});});
   const bot=new Bot(s,p,telegram,isWorkday,now);
-  const msg=(text,id=owner,chatType='private')=>({message:{message_id:100,text,from:{id},chat:{id,type:chatType}}});
+  const msg=(text,id=owner,chatType='private',extra={})=>({message:{message_id:100,text,from:{id},chat:{id,type:chatType},...extra}});
   const click=(m,idx=0,who=owner,number=m.message_id)=>({callback_query:{id:'test',from:{id:who},
     data:m.reply_markup.inline_keyboard.flat()[idx].callback_data,message:{message_id:number,chat:{id:who,type:'private'}}}});
-  return {dir,bot,s,sent,writes,reopen,msg,click,change:v=>{rows=v;},lose:()=>{lose=true;},fail:()=>{err=true;}};
+  return {dir,bot,s,sent,writes,reopen,msg,click,change:v=>{rows=v;},lose:()=>{lose=true;},fail:(e=Error('Save outcome unknown'))=>{err=e;},setTypes:t=>{types=t;}};
 }
 test('pairing requires a fresh code and private chat; only the paired user can interact',async t=>{
   const code='a'.repeat(24);
@@ -76,24 +79,16 @@ test('pairing requires a fresh code and private chat; only the paired user can i
   const db=readFileSync(path.join(x.dir,'data','bot.sqlite-wal'));
   assert(!db.includes(Buffer.from(code)));
 });
-test('daily short day prompts once, holds a stable draft across restart and appends only after click',async t=>{
+test('daily short day reminds once across restart and is not a save action',async t=>{
   const x=fixture(t);
   await x.bot.daily();
   assert.equal(x.sent.length,1);
-  assert.match(x.sent[0].text,/סה״כ מוצע/);
-  assert.equal(x.writes.length,0);
+  assert.match(x.sent[0].text,/סה״כ מדווח: 6:00/);
+  assert.doesNotMatch(x.sent[0].text,/מוצע/);
+  assert(x.sent[0].reply_markup.inline_keyboard.flat().every(b=>!b.callback_data.endsWith(':ok')));
   const bot=x.reopen();
   await bot.daily();
-  assert.equal(x.sent.length,1);
-  await bot.update(x.click(x.sent[0],0,999));
-  await bot.update(x.click(x.sent[0],0,owner,95));
-  assert.equal(x.writes.length,0);
-  await bot.update(x.click(x.sent[0]));
-  await bot.update(x.click(x.sent[0]));
-  assert.equal(x.writes.length,1);
-  assert.equal(x.writes[0][0],'shaon_add');
-  assert.equal(x.writes[0][1].expected.rows.length,1);
-  assert.equal(x.sent.length,1);
+  assert.equal(x.sent.length,1);assert.equal(x.writes.length,0);
 });
 test('skip suppresses subsequent review for the same day and never writes',async t=>{
   const x=fixture(t);await x.bot.daily();
@@ -138,10 +133,11 @@ test('uncertain save keeps the date locked across restart; reconcile never resen
   x.fail();await x.bot.update(x.click(x.sent[0]));
   assert.equal(x.writes.length,1);
   const bot=x.reopen();await bot.update(x.msg('/reconcile '+day));
+  assert.match(x.sent.at(-1).text,/לא נשלחה בקשת שמירה נוספת/);
   await bot.update(x.click(x.sent[0]));
   await bot.update(x.msg('/add '+day+' 17:00 18:00'));
   assert.equal(x.writes.length,1);
-  assert.match(x.sent.at(-1).text,/לא נשלחה בקשת שמירה נוספת/);
+  assert.match(x.sent.at(-1).text,/יום זה נעול/);
   x.change([record('08:00','16:00')]);
   await bot.update(x.msg('/reconcile '+day));
   assert.match(x.sent.at(-1).text,/אומת/);
@@ -160,8 +156,10 @@ test('disable writes protects against manual preview and scheduled prompts',asyn
 });
 test('actual-hours button opens a new date-bound preview, never writes immediately',async t=>{
   const x=fixture(t);await x.bot.daily();
-  await x.bot.update(x.click(x.sent[0],2));
-  await x.bot.update(x.msg(day+' 17:15–18:00'));
+  await x.bot.update(x.click(x.sent[0],0));
+  const prompt=x.sent.at(-1);
+  assert.equal(prompt.reply_markup.force_reply,true);
+  await x.bot.update(x.msg(day+' 17:15–18:00',owner,'private',{reply_to_message:{message_id:prompt.message_id}}));
   const m=x.sent.at(-1);
   assert.equal(x.writes.length,0);
   assert.match(m.text,/17:15–18:00/);
@@ -184,13 +182,15 @@ test('manual corrections never choose one row out of several and overlap is reje
   assert.equal(x.writes.length,0);
   assert(x.sent.every(m=>!m.reply_markup));
 });
-test('empty eligible first-report day creates one proposal and preserves exact first-report evidence',async t=>{
+test('first-report placeholder offers actual hours, not an unsupported leave action',async t=>{
   const placeholder={...record(),ID:'00000000-0000-0000-0000-000000000000',ManualEntry:null,ManualExit:null,Symbol:null};
   const x=fixture(t,{rows:[placeholder]});
   await x.bot.daily();
   assert.equal(x.sent.length,1);
-  assert.equal(x.sent[0].reply_markup.inline_keyboard[1].length,3);
-  await x.bot.update(x.click(x.sent[0]));
+  assert.equal(x.sent[0].reply_markup.inline_keyboard.length,1);
+  await x.bot.update(x.click(x.sent[0],0));
+  await x.bot.update(x.msg(day+' 09:00–15:00',owner,'private',{reply_to_message:{message_id:x.sent.at(-1).message_id}}));
+  await x.bot.update(x.click(x.sent.at(-1)));
   assert.equal(x.writes.length,1);
   assert.equal(x.writes[0][1].expected.rows[0].ID,placeholder.ID);
 });
@@ -209,4 +209,87 @@ test('doctor can discover exact provider identity but an unpinned or foreign ide
   assert.deepEqual((await unpinned.read(day,{discover:true})).identity,identity);
   const foreign=new Provider(transport,{...identity,employee:20});
   await assert.rejects(()=>foreign.read(day,{discover:true}));
+});
+
+test('manual exact approval is bound to the original owner and preview message',async t=>{
+  const x=fixture(t);
+  await x.bot.update(x.msg('/fix '+day+' 08:00 16:00'));
+  const m=x.sent[0];
+  await x.bot.update(x.click(m,0,999));
+  await x.bot.update(x.click(m,0,owner,999));
+  assert.equal(x.writes.length,0);
+  await x.bot.update(x.click(m));await x.bot.update(x.click(m));
+  assert.equal(x.writes.length,1);
+});
+test('a legacy approval and an outstanding approval after local setup refresh cannot write',async t=>{
+  const x=fixture(t);
+  await x.bot.update(x.msg('/fix '+day+' 08:00 16:00'));
+  const m=x.sent[0], key=m.reply_markup.inline_keyboard[0][0].callback_data.split(':')[0];
+  const action=x.s.get('action:'+key);
+  x.s.set('action:'+key,{...action,schema:1});
+  await x.bot.update(x.click(m));
+  x.s.set('action:'+key,action);
+  x.s.set('config',{...x.s.get('config'),approvalEpoch:'new-local-setup'});
+  await x.bot.update(x.click(m));
+  assert.equal(x.writes.length,0);
+});
+test('daily actual-hours shorthand requires the exact prompt reply and is consumed once',async t=>{
+  const x=fixture(t);
+  await x.bot.daily();await x.bot.update(x.click(x.sent[0]));
+  const prompt=x.sent.at(-1);
+  const from=n=>x.msg(day+' 17:15–18:00',owner,'private',{reply_to_message:{message_id:n}});
+  await x.bot.update(from(x.sent[0].message_id));assert.equal(x.sent.at(-1).reply_markup,undefined);
+  await x.bot.update(from(prompt.message_id));assert(x.sent.at(-1).reply_markup.inline_keyboard);
+  const preview=x.sent.at(-1);
+  await x.bot.update(from(prompt.message_id));assert.equal(x.sent.at(-1).reply_markup,undefined);
+  await x.bot.update(x.click(preview));
+  assert.equal(x.writes.length,1);
+});
+test('changed attendance type label fails closed before provider submission',async t=>{
+  const x=fixture(t);
+  await x.bot.update(x.msg('/type '+day+' 3'));
+  const preview=x.sent[0];
+  x.setTypes([{code:'2',name_he:'עבודה מהבית'},{code:'3',name_he:'חופשה'}]);
+  await x.bot.update(x.click(preview));
+  assert.equal(x.writes.length,0);
+  assert.equal(x.s.get('fence:'+day),undefined);
+});
+test('verified pre-save rejection unlocks the date; unknown and post-save errors do not',async t=>{
+  for(const [error,locked] of [[new HilanWriteError('update_pre_stale'),false],
+    [new HilanWriteError('update_post_save'),true],[Error('update_pre_stale'),true]]){
+    const x=fixture(t);
+    await x.bot.update(x.msg('/fix '+day+' 08:00 16:00'));
+    x.fail(error);await x.bot.update(x.click(x.sent[0]));
+    assert.equal(Boolean(x.s.get('fence:'+day)),locked);
+    await x.bot.update(x.msg('/fix '+day+' 08:00 16:00'));
+    assert.equal(Boolean(x.sent.at(-1).reply_markup),!locked);
+    assert.equal(x.writes.length,1);
+  }
+});
+test('exact readback of a timed correction rejects changes to an unrelated historical row',t=>{
+  const x=fixture(t);
+  const old=record();
+  const unrelated={...record('17:00','18:00','2','99999999-bbbb-cccc-dddd-eeeeeeeeeeee'),IsReportDeleted:true};
+  const changed={...old,ManualEntry:stamp('08:00')};
+  const snap=rows=>exactSnapshot(identity,rows,snapshot(rows.filter(r=>!r.IsReportDeleted)).intervals);
+  const fix={kind:'times',entry:'08:00',exit:'15:00'};
+  assert.equal(x.bot.p.matches(snap([old,unrelated]),snap([changed,unrelated]),fix),true);
+  assert.equal(x.bot.p.matches(snap([old,unrelated]),snap([changed,{...unrelated,Comment:'changed'}]),fix),false);
+});
+test('optional document commands do not call a backend left from older setup',async t=>{
+  const x=fixture(t);
+  x.bot.p.mcp.call=async()=>{assert.fail('optional backend disabled');};
+  await x.bot.update(x.msg('/payroll'));
+  await x.bot.update(x.msg('/balances'));
+  assert.equal(x.sent.length,2);
+});
+
+test('eligible leave opens a distinct exact preview and still needs approval',async t=>{
+  const x=fixture(t,{rows:[]});
+  await x.bot.daily();await x.bot.update(x.click(x.sent[0],2));
+  assert.equal(x.writes.length,0);
+  await x.bot.update(x.click(x.sent.at(-1)));
+  assert.equal(x.writes.length,1);
+  assert.equal(x.writes[0][1].leave_kind,'sick');
+  assert.match(x.sent.at(-1).text,/אומת/);
 });

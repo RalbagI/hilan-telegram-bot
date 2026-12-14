@@ -12,7 +12,7 @@ docker compose run --rm bot setup
 docker compose up -d
 ```
 
-Send the local, expiring pairing code to the new bot in a private Telegram chat. To check real provider access, stop the service, then run `docker compose run --rm bot doctor YYYY-MM-DD` against a date known to have an ordinary report. This is read-only. Start the bot again afterward. The container keeps its state and encryption key in separate volumes. Do not copy either volume to shared storage. No port or webhook is opened.
+Send the local, expiring pairing code to the new bot in a private Telegram chat. To check real provider access, stop the service, then run `docker compose run --rm bot doctor YYYY-MM-DD` against a date known to have an ordinary report. This only reads Hilan and records the verified account identity locally. Start the bot again afterward. The container keeps its state and encryption key in separate volumes. Do not copy either volume to shared storage. Back up both securely; if a key is lost, restore the original instead of reinitializing over encrypted data. No port or webhook is opened.
 
 ### Native service
 
@@ -24,14 +24,14 @@ npm run setup
 systemctl --user enable --now hilan-telegram-bot.service
 ```
 
-Use `npm run doctor -- YYYY-MM-DD` for the same read-only check. Use a persistent user session or enable systemd lingering on a host where the operator approves it. Neither installation path starts a service before local setup. Stop it before changing credentials or running parallel maintenance. See [Hebrew instructions](docs/setup.he.md).
+Stop the bot before upgrading or running `npm run doctor -- YYYY-MM-DD`, refreshing setup, exporting a PDF or changing write permissions. All commands share one state-directory lock; a busy lock exits without accessing the state. Use a persistent user session or enable systemd lingering on a host where the operator approves it. Neither installation path starts a service before local setup. See [Hebrew instructions](docs/setup.he.md).
 
 ## Workflows
 
-- `/review on` opts in after attendance writes have been enabled locally. At 10:00 Asia/Jerusalem the bot checks the previous workday, skips Friday/Saturday and full Israeli work holidays, and stays quiet on healthy days. If a verified day is short or empty it sends a single proposal, with actual-hours, skip, and applicable leave options. Never confirm hours that were not worked.
-- `/day YYYY-MM-DD` reads the exact day. `/add YYYY-MM-DD HH:MM HH:MM [type]` appends an interval. `/fix YYYY-MM-DD HH:MM HH:MM` corrects the times of one unambiguous existing interval. `/type YYYY-MM-DD code` changes only its type, and `/leave YYYY-MM-DD sick|vacation` previews eligible whole-day leave. Every write requires a fresh, date-specific Telegram approval, a matching Hilan record and exact readback. A pending or unknown write locks that date until `/reconcile YYYY-MM-DD` can verify it without resending. Multiple intervals can be read and appended to; editing a particular interval in a multi-interval day is not yet supported.
+- `/review on` opts in after attendance writes have been enabled locally. At 10:00 Asia/Jerusalem the bot checks the previous workday, skips Friday/Saturday and full Israeli work holidays, and stays quiet on healthy days. If a verified day is short or empty it sends one reminder showing recorded hours only, with actual-hours, skip and applicable leave options. Reply to the bot’s hours prompt with the time you actually worked, or run `/add` directly, then review and approve the exact change. The bot never estimates missing work intervals.
+- `/day YYYY-MM-DD` reads the exact day. `/add YYYY-MM-DD HH:MM HH:MM [type]` appends an interval. `/fix YYYY-MM-DD HH:MM HH:MM` corrects the times of one unambiguous existing interval. `/type YYYY-MM-DD code` changes only its type, and `/leave YYYY-MM-DD sick|vacation` previews eligible whole-day leave. Every write requires a fresh, date-specific Telegram approval, a matching Hilan record and exact readback. An in-flight or unknown write locks that date until `/reconcile YYYY-MM-DD` can verify it without resending. Multiple intervals can be read and appended to; editing a particular interval in a multi-interval day is not yet supported.
 - `/month YYYY-MM`, `/types`, `/reports [corrections]`, `/balances`, and `/payroll` are read-only. `/alerts on` opts in to one daily meaningful-change check. `/payslip YYYY-MM` and `/form106 YYYY` save locally; export with `npm run export -- exact-file.pdf new-destination.pdf`. To send the selected PDF to the paired chat, explicitly opt in with `/pdfsharing on`, then request `/sendpdf payslip YYYY-MM` or `/sendpdf form106 YYYY`. Bot chats are not end-to-end encrypted.
-- Setup and doctor do not write attendance. Keep writes disabled until the operator has verified the employer in an authorized pilot. The local `enable-writes YYYY-MM-DD` command requires the operator to affirm pilot completion and pass the read-only check. Rotate secrets locally; no credentials, bearer tokens or passwords should be sent in Telegram.
+- Setup and doctor do not write attendance. Keep writes disabled until the operator has verified the employer in an authorized pilot. With the service stopped, use `npm run enable-writes -- YYYY-MM-DD` (Docker: `docker compose run --rm bot enable-writes YYYY-MM-DD`) only after checking compatibility in an authorized pilot. The command requires explicit local confirmation and another read-only check. Refreshing setup disables writes and invalidates outstanding Telegram approvals. Rotate secrets locally; no credentials, bearer tokens or passwords should be sent in Telegram.
 
 ## Verification status and limits
 
@@ -43,6 +43,6 @@ Use `npm run doctor -- YYYY-MM-DD` for the same read-only check. Use a persisten
 
 Add, type, and time changes carry the full exact-day snapshot into the provider’s save precondition. Time corrections target only the present, enabled inputs of one already-recorded timed row; they never fall back to the upstream legacy delete/fix path. The bot verifies the saved day and preserves other fields. Validate these behaviors on the authorized employer in the pilot.
 
-If a Telegram send may have happened, the bot will not send the proposal again. If an attendance save may have happened, it will only read back. Ambiguous outcomes need the original date and provider evidence; repeat requests do not override those protections.
+If a Telegram send may have happened, the bot will not automatically send the proposal again. If an attendance save may have happened, it will only read back. A structured, verified Hilan rejection before saving releases the lock, but still requires a fresh preview and approval to try again. Ambiguous outcomes need the original date and provider evidence; repeat requests do not override those protections.
 
 First-party code is Apache-2.0; see [attribution](THIRD_PARTY.md) for upstream notices. A tagged release is gated on the [pilot checklist](docs/pilot-checklist.md). No live employer or fresh Docker host has been certified.

@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -50,6 +50,13 @@ function credentialsKeyFile(dataDir: string): string {
   if (path.resolve(filename).startsWith(path.resolve(dataDir) + path.sep)) throw Error("Hilan key must be stored outside the state directory");
   return filename;
 }
+function readProviderKey(dataDir: string): Buffer {
+  const keyFile = credentialsKeyFile(dataDir);
+  const attrs = lstatSync(keyFile);
+  if (!attrs.isFile() || (attrs.mode & 0o077) !== 0 || attrs.size !== 32)
+    throw Error("Use a private 32-byte Hilan credential key file");
+  return readFileSync(keyFile);
+}
 export function saveHilanSecrets(
   dataDir: string,
   employee: string,
@@ -63,9 +70,14 @@ export function saveHilanSecrets(
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
   const keyFile = credentialsKeyFile(dataDir);
-  mkdirSync(path.dirname(keyFile), { recursive: true, mode: 0o700 });
-  if (!existsSync(keyFile)) writeFileSync(keyFile, randomBytes(32), { mode: 0o600, flag: "wx" });
-  const old = existsSync(path.join(dir, "credentials.enc")) ? readHilanSecrets(dataDir) : undefined;
+  const credentialFile = path.join(dir, "credentials.enc");
+  const existing = existsSync(credentialFile);
+  if (!existsSync(keyFile)) {
+    if (existing) throw Error("Original Hilan credential key missing. Restore it from backup.");
+    mkdirSync(path.dirname(keyFile), { recursive: true, mode: 0o700 });
+    writeFileSync(keyFile, randomBytes(32), { mode: 0o600, flag: "wx" });
+  }
+  const old = existing ? readHilanSecrets(dataDir) : undefined;
   if (old && (old.employee !== employee || old.employer !== employer))
     throw Error("Changing the Hilan employee requires a separate account migration");
   const secrets: HilanSecrets = {
@@ -76,7 +88,7 @@ export function saveHilanSecrets(
     dbKey: old?.dbKey ?? randomBytes(32).toString("base64"),
   };
   const tmp = path.join(dir, "credentials.tmp");
-  writeFileSync(tmp, seal(Buffer.from(JSON.stringify(secrets)), readFileSync(keyFile)), {
+  writeFileSync(tmp, seal(Buffer.from(JSON.stringify(secrets)), readProviderKey(dataDir)), {
     mode: 0o600,
   });
   renameSync(tmp, path.join(dir, "credentials.enc"));
@@ -93,7 +105,7 @@ export function readHilanSecrets(dataDir: string): HilanSecrets {
   return JSON.parse(
     unseal(
       readFileSync(path.join(dir, "credentials.enc")),
-      readFileSync(credentialsKeyFile(dataDir)),
+      readProviderKey(dataDir),
     ).toString(),
   ) as HilanSecrets;
 }
@@ -141,9 +153,23 @@ const addCodes = new Set([
   "add_post_verify",
   "add_reconcile_required",
 ]);
-class HilanUpdateError extends Error { constructor(code: string, auth = false) { super(auth ? "Hilan login paused" : code); } }
-class HilanAddError extends HilanUpdateError {}
-const updateCodes = new Set<string>();
+const updateCodes = new Set([
+  "update_pre_bootstrap","update_pre_selection","update_pre_identity","update_pre_snapshot",
+  "update_pre_stale","update_pre_row","update_pre_form","update_pre_type",
+  "update_post_save","update_post_rejected",
+]);
+export class HilanWriteError extends Error {
+  readonly code: string;
+  constructor(code: string, auth = false) {
+    super(auth ? "Hilan login paused" : code);
+    this.code = code;
+  }
+}
+export function isNoSaveError(error: unknown): boolean {
+  return error instanceof HilanWriteError &&
+    ((addCodes.has(error.code) && error.code.startsWith("add_pre_")) ||
+     (updateCodes.has(error.code) && error.code.startsWith("update_pre_")));
+}
 export class HilanMcp implements HilanBackend {
   private idleDocuments?: { client: Client; generation: string; timer: NodeJS.Timeout };
 
@@ -170,7 +196,7 @@ export class HilanMcp implements HilanBackend {
     const encrypted = readFileSync(credentialFile);
     const generation = createHash("sha256").update(encrypted).digest("hex");
     const secrets = JSON.parse(
-      unseal(encrypted, readFileSync(credentialsKeyFile(this.dataDir))).toString(),
+      unseal(encrypted, readProviderKey(this.dataDir)).toString(),
     ) as HilanSecrets;
     const breaker = path.join(dir, `${provider}-auth-block.json`);
     if (
@@ -239,7 +265,7 @@ export class HilanMcp implements HilanBackend {
           addCodes.has(code)
         )
           addCode = code;
-        if (tool === "shaon_update_type" && typeof code === "string" && updateCodes.has(code))
+        if ((tool === "shaon_update_type" || tool === "shaon_update_times") && typeof code === "string" && updateCodes.has(code))
           updateCode = code;
         if (
           tool === "shaon_day_diagnostic" &&
@@ -266,13 +292,13 @@ export class HilanMcp implements HilanBackend {
         )
       ) {
         writeFileSync(breaker, JSON.stringify({ generation }), { mode: 0o600 });
-        if (addCode) throw new HilanAddError(addCode, true);
-        if (updateCode) throw new HilanUpdateError(updateCode, true);
+        if (addCode) throw new HilanWriteError(addCode, true);
+        if (updateCode) throw new HilanWriteError(updateCode, true);
         // eslint-disable-next-line preserve-caught-error -- Provider errors can contain login fields or session headers.
         throw Error("Hilan login paused. Run private credential setup to resume.");
       }
-      if (addCode) throw new HilanAddError(addCode);
-      if (updateCode) throw new HilanUpdateError(updateCode);
+      if (addCode) throw new HilanWriteError(addCode);
+      if (updateCode) throw new HilanWriteError(updateCode);
       if (diagnosticCode)
         // eslint-disable-next-line preserve-caught-error -- Only a fixed allowlisted stage code crosses this boundary.
         throw Error(`Hilan selected-day diagnostic failed: ${diagnosticCode}`);

@@ -1,8 +1,9 @@
 import { randomBytes, createHash } from 'node:crypto';
 import { timingSafeEqual } from 'node:crypto';
-import { dayKey, validDay, validTime } from './provider.mjs';
+import { isNoSaveError } from './mcp.ts';
+import { dayKey, typeFingerprint, validDay, validTime } from './provider.mjs';
 import { reportedIntervals } from './hilan-additive.ts';
-import { proposeReview, reviewDate } from './hilan-review.ts';
+import { recordedMinutes, reviewDate } from './hilan-review.ts';
 
 const ttl=24*3600_000;
 const rand=()=>randomBytes(12).toString('base64url');
@@ -29,8 +30,10 @@ export class Bot {
     const cb=u.callback_query;
     const m=cb?.message??u.message;
     const user=cb?.from??m?.from;
-    if(!m||m.chat?.type!=='private'||!user||user.is_bot||m.chat.id!==user.id) return;
-    const cfg=this.config(), text=m.text?.trim()??'';
+    if(!m||m.chat?.type!=='private'||!user||user.is_bot||!Number.isSafeInteger(user.id)||user.id<=0||m.chat.id!==user.id||
+      (!cb&&(m.forward_origin||m.sender_chat))) return;
+    const cfg=this.config(), text=typeof m.text==='string'?m.text.trim():'';
+    if(!cfg)return;
     if(!cfg.owner){
       const [,code]=/^\/start ([a-f0-9]{24})$/.exec(text)??[];
       if(!cb&&cfg.pairExpires>+this.now()&&same(code,cfg.pairCode)){
@@ -54,10 +57,10 @@ export class Bot {
   }
   async command(owner,text,replyId){
     const normalized=/^(20\d\d-\d\d-\d\d) (\d\d:\d\d)\s*[–-]\s*(\d\d:\d\d)$/.exec(text);
+    const awaiting=normalized?this.s.get('awaiting'):undefined;
     if(normalized) {
-      const awaiting=this.s.get('awaiting');
       if(!awaiting||awaiting.date!==normalized[1]||awaiting.expires<=+this.now()||
-         (replyId!==undefined&&replyId!==awaiting.message)) throw Error('Missing request');
+         (replyId!==awaiting.message||awaiting.epoch!==(this.config().approvalEpoch??null))) throw Error('Missing request');
       text=`/add ${normalized[1]} ${normalized[2]} ${normalized[3]}`;
     }
     const [op,d,a,b,c,...extra]=text.split(/\s+/);
@@ -80,10 +83,14 @@ export class Bot {
       return this.t.send(owner,formatMonth(await this.p.call('shaon_status',{month:d}),d));
     if(op==='/reports'&&!a&&(!d||d==='corrections'))
       return this.readSummary(owner,await this.p.call(d==='corrections'?'shaon_corrections':'shaon_sheet'));
-    if(op==='/balances'&&!d)
+    if(op==='/balances'&&!d){
+      if(!this.config().documents)throw Error('Documents unavailable');
       return this.readSummary(owner,await this.p.mcp.call('documents','getLeaveBalances',{}));
-    if(op==='/payroll'&&!d)
+    }
+    if(op==='/payroll'&&!d){
+      if(!this.config().documents)throw Error('Documents unavailable');
       return this.readSummary(owner,await this.p.mcp.call('documents','syncPayslips',{monthsBack:3,skipPdf:true}));
+    }
     if((op==='/payslip'||op==='/form106')&&!a){
       if(!this.p.document) throw Error('Documents unavailable');
       const report=await this.p.document(op.slice(1),d);
@@ -112,7 +119,10 @@ export class Bot {
       if(first==='unknown'||first==='leave') throw Error('Day ambiguous');
       if(first) change.firstReport=first;
     }
-    if(!await this.p.prepare(before,change)) return this.t.send(owner,'הדיווח כבר תואם לבקשה.');
+    change.typeEvidence=typeFingerprint(types,change.type);
+    const needed=await this.p.prepare(before,change);
+    if(awaiting)this.s.set('awaiting',null);
+    if(!needed)return this.t.send(owner,'הדיווח כבר תואם לבקשה.');
     return this.deliver(owner,before,change,types);
   }
   async readSummary(owner,data){
@@ -135,17 +145,15 @@ export class Bot {
     if(hour<10||hour>=23||!date||this.s.get('review:'+date))return;
     if(!await this.calendar(date))return;
     const snapshot=await this.p.read(date);
-    const types=await this.p.types(), wfh=this.p.code(types,'wfh');
-    const leaves=types.filter(t=>[t.name_he,t.name_en].some(n=>['מחלה','חופשה','sick leave','vacation'].includes(n?.trim().toLowerCase()))).map(t=>t.code);
-    const work=types.filter(t=>[t.name_he,t.name_en].some(n=>['עבודה מהבית','עבודה','רגיל','נוכחות רגילה','work','work from home','regular','regular work'].includes(n?.trim().toLowerCase()))).map(t=>t.code);
+    const types=await this.p.types();
+    const work=types.filter(t=>[t.name_he,t.name_en].some(n=>typeof n==='string'&&
+      ['עבודה מהבית','עבודה','רגיל','נוכחות רגילה','work','work from home','regular','regular work'].includes(n.trim().toLowerCase()))).map(t=>t.code);
     const first=await this.p.firstReport(snapshot);
     if(first==='unknown'||first==='leave')return;
-    const prop=proposeReview(this.s,{scope:String(cfg.owner),actionScope:'standalone',snapshot,calendar:{date,kind:'workday',source:'Hebcal Israel'},workTypes:work,leaveTypes:leaves,wfhType:wfh,...(first?{firstReport:first}:{})});
-    if(!prop)return;
-    const change={kind:'add',...prop.addition,defaultWork:true,...(first?{firstReport:first}:{})};
-    if(!await this.p.prepare(snapshot,change))return;
-    // Persist before any external send. An unknown send is never replayed.
-    await this.deliver(cfg.owner,snapshot,change,types,{total:prop.totalMinutes});
+    const total=recordedMinutes({snapshot,calendar:{date,kind:'workday',source:'Hebcal Israel'},workTypes:work});
+    if(total===undefined)return;
+    // Persist before sending. A reminder has no executable attendance change.
+    await this.deliver(cfg.owner,snapshot,null,types,{total,first});
   }
   async alerts(){
     const cfg=this.config(), now=this.now();
@@ -194,21 +202,41 @@ export class Bot {
   }
   async deliver(owner,before,change,types,review){
     const date=before.identity.date;
-    const key=rand(), messageState={key,owner,before,change,expires:+this.now()+ttl,status:'sending',review:!!review};
+    const key=rand(), messageState={key,owner,before,change,expires:+this.now()+ttl,status:'sending',review:!!review,
+      schema:2,epoch:this.config().approvalEpoch??null};
     const reserved=this.s.tx(()=>{
       if(this.s.get('fence:'+date)||review&&this.s.get('review:'+date))return false;
       this.s.set('action:'+key,messageState);
       if(review)this.s.set('review:'+date,key);
       return true;
     });
-    if(!reserved)return;
-    const title=change.kind==='add'?'הוספת שעות':change.kind==='leave'?'דיווח היעדרות':'תיקון דיווח';
-    const type=types.find(t=>t.code===change.type);
-    const choices=[[['אישור','ok'],['דילוג','skip']]];
-    if(review) choices.push([['הזנת שעות בפועל','actual'],...(reportedIntervals(before).length===0?[['מחלה','sick'],['חופשה','vacation']]:[])]);
-    const current=before.intervals.map(row).join(', ')||'אין דיווח';
-    const proposed=change.kind==='type'?(type?.name_he||change.type):change.kind==='leave'?(type?.name_he||change.leaveKind):`${change.entry}–${change.exit} (${type?.name_he||change.type})`;
-    const notice=[`${title} | ${date}`,`קיים: ${current}`,change.firstReport==='automatic_vacation'?'בלוח מופיעה חופשה אוטומטית.':'',`מוצע: ${proposed}`,review?`סה״כ מוצע: ${Math.floor(review.total/60)}:${String(review.total%60).padStart(2,'0')}`:'',change.kind==='leave'?'אשר רק אם זו ההיעדרות בפועל.':'אשר רק אם זה תואם לשעות שעבדת בפועל.'].filter(Boolean).join('\n');
+    if(!reserved){
+      if(!review)return this.t.send(owner,`יום זה נעול. לבדיקה: /reconcile ${date}`);
+      return;
+    }
+    const leaveChoices=[];
+    // The pinned leave transport cannot replace a blank-report placeholder.
+    if(review&&before.intervals.length===0){
+      for(const [label,kind] of [['מחלה','sick'],['חופשה','vacation']]){
+        try {this.p.code(types,kind);leaveChoices.push([label,kind]);}catch{/* Omit unavailable leave mappings. */}
+      }
+    }
+    const choices=review?[[['הזנת שעות בפועל','actual'],['דילוג','skip']],...(leaveChoices.length?[leaveChoices]:[])]:
+      [[['אישור','ok'],['דילוג','skip']]];
+    const current=reportedIntervals(before).map(row).join(', ')||'אין דיווח';
+    let notice;
+    if(review){
+      notice=[`בדיקת נוכחות | ${date}`,`קיים: ${current}`,review.first==='automatic_vacation'?'בלוח מופיעה חופשה אוטומטית.':'',
+        `סה״כ מדווח: ${Math.floor(review.total/60)}:${String(review.total%60).padStart(2,'0')}`,
+        'אם עבדת שעות שלא נרשמו, הזן את השעות שעבדת בפועל.'].filter(Boolean).join('\n');
+    }else{
+      const title=change.kind==='add'?'הוספת שעות':change.kind==='leave'?'דיווח היעדרות':'תיקון דיווח';
+      const type=types.find(t=>t.code===change.type);
+      const label=type?.name_he||type?.name_en||change.type;
+      const proposed=change.kind==='type'||change.kind==='leave'?label:`${change.entry}–${change.exit} (${label})`;
+      notice=[`${title} | ${date}`,`קיים: ${current}`,change.firstReport==='automatic_vacation'?'בלוח מופיעה חופשה אוטומטית.':'',
+        `מוצע: ${proposed}`,change.kind==='leave'?'אשר רק אם זו ההיעדרות בפועל.':'אשר רק אם זה תואם לדיווח בפועל.'].filter(Boolean).join('\n');
+    }
     const m=await this.t.send(owner,notice,{inline_keyboard:choices.map(group=>group.map(([text,v])=>({text,callback_data:`${key}:${v}`})) )});
     this.s.set('action:'+key,{...messageState,message:m.message_id,status:'pending'});
     return m;
@@ -216,7 +244,8 @@ export class Bot {
   async callback(cb,owner){
     const [,key,verb]=/^([\w-]{16}):(ok|skip|actual|sick|vacation)$/.exec(cb.data??'')??[];
     const action=key&&this.s.get('action:'+key);
-    if(!action||action.owner!==owner||action.message!==cb.message.message_id||action.status!=='pending'||action.expires<=+this.now())return;
+    if(!action||action.schema!==2||action.epoch!==(this.config().approvalEpoch??null)||action.owner!==owner||
+      action.message!==cb.message.message_id||action.status!=='pending'||action.expires<=+this.now())return;
     if(!this.config().writes)return;
     const date=action.before.identity.date;
     if(verb==='actual'||verb==='skip'||verb==='sick'||verb==='vacation'){
@@ -224,14 +253,18 @@ export class Bot {
       const accepted=this.s.tx(()=>{
         if(this.s.get('action:'+key)?.status!=='pending')return false;
         this.s.set('action:'+key,{...action,status:verb});
-        if(verb==='actual')this.s.set('awaiting',{date,expires:action.expires,message:action.message});
         return true;
       });
       if(!accepted)return;
-      if(verb==='actual')return this.t.send(owner,`שלח שעות שעבדת בפועל, למשל: ${date} HH:MM–HH:MM`);
+      if(verb==='actual'){
+        const prompt=await this.t.send(owner,`השב להודעה זו עם השעות שעבדת בפועל: ${date} HH:MM–HH:MM. אפשר גם להשתמש ב־/add.`,{force_reply:true});
+        this.s.set('awaiting',{date,expires:action.expires,message:prompt.message_id,epoch:action.epoch});
+        return;
+      }
       if(verb==='sick'||verb==='vacation')return this.command(owner,`/leave ${date} ${verb}`);
       return this.t.send(owner,'דולג. לא בוצע שינוי בחילן.');
     }
+    if(action.review||!action.change)return;
     const before=await this.p.read(date);
     if(before.revision!==action.before.revision){
       this.s.set('action:'+key,{...action,status:'stale'});
@@ -252,7 +285,19 @@ export class Bot {
     });
     if(!claimed)return;
     if(!needed)return this.t.send(owner,'הדיווח כבר תואם לבקשה.');
-    try{await this.p.submit(before,action.change);}catch{/* Unknown outcome. Read back only. */}
+    try{await this.p.submit(before,action.change);}catch(e){
+      if(isNoSaveError(e)){
+        this.s.tx(()=>{
+          const current=this.s.get('action:'+key);
+          if(current?.status==='submitting'&&this.s.get('fence:'+date)===key){
+            this.s.set('action:'+key,{...current,status:'rejected'});
+            this.s.set('fence:'+date,null);
+          }
+        });
+        return this.t.send(owner,'חילן דחה את הבקשה לפני השמירה. לא בוצע שינוי; אפשר להפיק תצוגה מקדימה חדשה.');
+      }
+      // Unknown outcome. Read back only.
+    }
     if(!await this.reconcile({...action,status:'submitting'}))
       return this.t.send(owner,`השמירה לא אומתה. אין לשלוח שוב. לבדיקה: /reconcile ${date}`);
     // Match the existing review: successful automated proposals do not add a chat message.
