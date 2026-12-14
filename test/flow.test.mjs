@@ -62,7 +62,7 @@ function fixture(t,{rows=[record()],cfg={},now=freshDate}={}){
   const bot=new Bot(s,p,telegram,isWorkday,now);
   const msg=(text,id=owner,chatType='private',extra={})=>({message:{message_id:100,text,from:{id},chat:{id,type:chatType},...extra}});
   const click=(m,idx=0,who=owner,number=m.message_id)=>({callback_query:{id:'test',from:{id:who},
-    data:m.reply_markup.inline_keyboard.flat()[idx].callback_data,message:{message_id:number,chat:{id:who,type:'private'}}}});
+    data:(typeof idx==='string'?m.reply_markup.inline_keyboard.flat().find(b=>b.callback_data.endsWith(':'+idx)):m.reply_markup.inline_keyboard.flat()[idx]).callback_data,message:{message_id:number,chat:{id:who,type:'private'}}}});
   return {dir,bot,s,sent,writes,reopen,msg,click,change:v=>{rows=v;},lose:()=>{lose=true;},fail:(e=Error('Save outcome unknown'))=>{err=e;},setTypes:t=>{types=t;}};
 }
 test('pairing requires a fresh code and private chat; only the paired user can interact',async t=>{
@@ -79,20 +79,51 @@ test('pairing requires a fresh code and private chat; only the paired user can i
   const db=readFileSync(path.join(x.dir,'data','bot.sqlite-wal'));
   assert(!db.includes(Buffer.from(code)));
 });
-test('daily short day reminds once across restart and is not a save action',async t=>{
+test('a daily suggestion displays the exact hours and approves the persisted change with one tap',async t=>{
   const x=fixture(t);
   await x.bot.daily();
   assert.equal(x.sent.length,1);
-  assert.match(x.sent[0].text,/סה״כ מדווח: 6:00/);
-  assert.doesNotMatch(x.sent[0].text,/מוצע/);
-  assert(x.sent[0].reply_markup.inline_keyboard.flat().every(b=>!b.callback_data.endsWith(':ok')));
+  const m=x.sent[0];
+  assert.match(m.text,new RegExp(day));
+  assert.match(m.text,/סה״כ מדווח: 6:00/);
+  const [,entry,exit]=/מוצע: (\d\d:\d\d)–(\d\d:\d\d) \(עבודה מהבית\)/.exec(m.text);
+  assert.match(m.text,/רק אם אלה השעות שעבדת בפועל/);
+  assert.equal(x.writes.length,0);
   const bot=x.reopen();
   await bot.daily();
-  assert.equal(x.sent.length,1);assert.equal(x.writes.length,0);
+  assert.equal(x.sent.length,1);
+  await bot.update(x.click(m,'ok',999));
+  await bot.update(x.click(m,'ok',owner,95));
+  assert.equal(x.writes.length,0);
+  await bot.update(x.click(m,'ok'));
+  await bot.update(x.click(m,'ok'));
+  assert.equal(x.writes.length,1);
+  assert.equal(x.writes[0][0],'shaon_add');
+  assert.deepEqual(
+    Object.fromEntries(['date','entry','exit','attendance_type'].map(k=>[k,x.writes[0][1][k]])),
+    {date:day,entry,exit,attendance_type:'2'},
+  );
+  assert.equal(x.writes[0][1].expected.rows[0].ID,record().ID);
+});
+test('an edited day invalidates a daily suggestion before any save',async t=>{
+  const x=fixture(t);
+  await x.bot.daily();
+  x.change([record('09:00','16:00')]);
+  await x.bot.update(x.click(x.sent[0],'ok'));
+  assert.equal(x.writes.length,0);
+  assert.match(x.sent.at(-1).text,/היום השתנה/);
+});
+test('when no interval fits, daily review offers manual hours and skip but no approval',async t=>{
+  const x=fixture(t,{rows:[record('08:00','08:20'),record('18:00','23:00','2','bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee')]});
+  await x.bot.daily();
+  const m=x.sent[0];
+  assert.doesNotMatch(m.text,/מוצע/);
+  assert.deepEqual(m.reply_markup.inline_keyboard.flat().map(b=>b.callback_data.split(':')[1]),['actual','skip']);
+  assert.equal(x.writes.length,0);
 });
 test('skip suppresses subsequent review for the same day and never writes',async t=>{
   const x=fixture(t);await x.bot.daily();
-  await x.bot.update(x.click(x.sent[0],1));
+  await x.bot.update(x.click(x.sent[0],'skip'));
   await x.bot.daily();
   assert.equal(x.sent.length,2);assert.equal(x.writes.length,0);
 });
@@ -156,7 +187,7 @@ test('disable writes protects against manual preview and scheduled prompts',asyn
 });
 test('actual-hours button opens a new date-bound preview, never writes immediately',async t=>{
   const x=fixture(t);await x.bot.daily();
-  await x.bot.update(x.click(x.sent[0],0));
+  await x.bot.update(x.click(x.sent[0],'actual'));
   const prompt=x.sent.at(-1);
   assert.equal(prompt.reply_markup.force_reply,true);
   await x.bot.update(x.msg(day+' 17:15–18:00',owner,'private',{reply_to_message:{message_id:prompt.message_id}}));
@@ -187,8 +218,8 @@ test('first-report placeholder offers actual hours, not an unsupported leave act
   const x=fixture(t,{rows:[placeholder]});
   await x.bot.daily();
   assert.equal(x.sent.length,1);
-  assert.equal(x.sent[0].reply_markup.inline_keyboard.length,1);
-  await x.bot.update(x.click(x.sent[0],0));
+  assert.deepEqual(x.sent[0].reply_markup.inline_keyboard.flat().map(b=>b.callback_data.split(':')[1]),['ok','actual','skip']);
+  await x.bot.update(x.click(x.sent[0],'actual'));
   await x.bot.update(x.msg(day+' 09:00–15:00',owner,'private',{reply_to_message:{message_id:x.sent.at(-1).message_id}}));
   await x.bot.update(x.click(x.sent.at(-1)));
   assert.equal(x.writes.length,1);
@@ -235,7 +266,7 @@ test('a legacy approval and an outstanding approval after local setup refresh ca
 });
 test('daily actual-hours shorthand requires the exact prompt reply and is consumed once',async t=>{
   const x=fixture(t);
-  await x.bot.daily();await x.bot.update(x.click(x.sent[0]));
+  await x.bot.daily();await x.bot.update(x.click(x.sent[0],'actual'));
   const prompt=x.sent.at(-1);
   const from=n=>x.msg(day+' 17:15–18:00',owner,'private',{reply_to_message:{message_id:n}});
   await x.bot.update(from(x.sent[0].message_id));assert.equal(x.sent.at(-1).reply_markup,undefined);
@@ -286,7 +317,7 @@ test('optional document commands do not call a backend left from older setup',as
 
 test('eligible leave opens a distinct exact preview and still needs approval',async t=>{
   const x=fixture(t,{rows:[]});
-  await x.bot.daily();await x.bot.update(x.click(x.sent[0],2));
+  await x.bot.daily();await x.bot.update(x.click(x.sent[0],'sick'));
   assert.equal(x.writes.length,0);
   await x.bot.update(x.click(x.sent.at(-1)));
   assert.equal(x.writes.length,1);

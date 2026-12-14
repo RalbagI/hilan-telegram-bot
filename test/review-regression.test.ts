@@ -4,6 +4,7 @@ import { exactSnapshot } from "../src/hilan-additive.ts";
 import {
   reviewDate,
   recordedMinutes,
+  suggestedAddition,
   type ReviewContext,
 } from "../src/hilan-review.ts";
 function context(day = "2026-11-16", times: string[][] = []): ReviewContext {
@@ -67,4 +68,22 @@ test("a changed fingerprint is rejected", () => {
   const c=context();
   c.snapshot.revision="0".repeat(64);
   assert.throws(()=>recordedMinutes(c),/snapshot/);
+});
+
+test("suggestions are stable for identical snapshots and fit the original empty-day window", () => {
+  const c=context();
+  const plan=suggestedAddition(c,"10")!;
+  assert.deepEqual(plan,suggestedAddition(context(),"10"));
+  assert(plan.addition.entry>="08:31" && plan.addition.entry<="09:00");
+  assert(plan.totalMinutes>=550 && plan.totalMinutes<=565);
+  assert.equal(plan.addition.type,"10");
+});
+test("a short-day suggestion never overlaps existing reports or crosses midnight", () => {
+  const c=context(undefined,[["10:20","13:20"],["14:00","17:40"]]);
+  const plan=suggestedAddition(c,"10")!;
+  assert(plan.addition.exit<="09:50"||plan.addition.entry>="18:10");
+  assert(plan.addition.exit<="23:59");
+  assert.equal(suggestedAddition(context(undefined,[["08:00","08:20"],["18:00","23:00"]]),"10"),undefined);
+  assert.equal(suggestedAddition(context(undefined,[["09:00","12:00"],["11:00","13:00"]]),"10"),undefined);
+  assert.equal(suggestedAddition(c,"99"),undefined);
 });

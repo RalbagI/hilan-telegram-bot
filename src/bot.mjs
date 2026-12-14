@@ -3,7 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { isNoSaveError } from './mcp.ts';
 import { dayKey, typeFingerprint, validDay, validTime } from './provider.mjs';
 import { reportedIntervals } from './hilan-additive.ts';
-import { recordedMinutes, reviewDate } from './hilan-review.ts';
+import { recordedMinutes, reviewDate, suggestedAddition } from './hilan-review.ts';
 
 const ttl=24*3600_000;
 const rand=()=>randomBytes(12).toString('base64url');
@@ -150,10 +150,23 @@ export class Bot {
       ['עבודה מהבית','עבודה','רגיל','נוכחות רגילה','work','work from home','regular','regular work'].includes(n.trim().toLowerCase()))).map(t=>t.code);
     const first=await this.p.firstReport(snapshot);
     if(first==='unknown'||first==='leave')return;
-    const total=recordedMinutes({snapshot,calendar:{date,kind:'workday',source:'Hebcal Israel'},workTypes:work});
+    const context={snapshot,calendar:{date,kind:'workday',source:'Hebcal Israel'},workTypes:work};
+    const total=recordedMinutes(context);
     if(total===undefined)return;
-    // Persist before sending. A reminder has no executable attendance change.
-    await this.deliver(cfg.owner,snapshot,null,types,{total,first});
+    let change=null, proposedTotal;
+    try {
+      const plan=suggestedAddition(context,this.p.code(types,'wfh'));
+      if(plan){
+        const proposed={kind:'add',...plan.addition,defaultWork:true,
+          typeEvidence:typeFingerprint(types,plan.addition.type),...(first?{firstReport:first}:{})};
+        if(await this.p.prepare(snapshot,proposed)){
+          change=proposed;
+          proposedTotal=plan.totalMinutes;
+        }
+      }
+    }catch{/* No safe suggestion. Still offer entry of actual hours. */}
+    // The exact proposed change and matching snapshot are persisted before sending.
+    await this.deliver(cfg.owner,snapshot,change,types,{total,first,proposedTotal});
   }
   async alerts(){
     const cfg=this.config(), now=this.now();
@@ -221,24 +234,28 @@ export class Bot {
         try {this.p.code(types,kind);leaveChoices.push([label,kind]);}catch{/* Omit unavailable leave mappings. */}
       }
     }
-    const choices=review?[[['הזנת שעות בפועל','actual'],['דילוג','skip']],...(leaveChoices.length?[leaveChoices]:[])]:
+    const choices=review?[...(change?[[['אישור השעות המוצעות','ok']]]:[]),
+      [['הזנת שעות בפועל','actual'],['דילוג','skip']],...(leaveChoices.length?[leaveChoices]:[])]:
       [[['אישור','ok'],['דילוג','skip']]];
     const current=reportedIntervals(before).map(row).join(', ')||'אין דיווח';
+    const type=types.find(t=>t.code===change?.type);
+    const label=type?.name_he||type?.name_en||change?.type;
+    const hhmm=n=>`${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;
     let notice;
     if(review){
       notice=[`בדיקת נוכחות | ${date}`,`קיים: ${current}`,review.first==='automatic_vacation'?'בלוח מופיעה חופשה אוטומטית.':'',
-        `סה״כ מדווח: ${Math.floor(review.total/60)}:${String(review.total%60).padStart(2,'0')}`,
-        'אם עבדת שעות שלא נרשמו, הזן את השעות שעבדת בפועל.'].filter(Boolean).join('\n');
+        `סה״כ מדווח: ${hhmm(review.total)}`,
+        change?`מוצע: ${change.entry}–${change.exit} (${label}) · סה״כ אחרי הוספה: ${hhmm(review.proposedTotal)}`:'',
+        change?'אשר רק אם אלה השעות שעבדת בפועל. אחרת, הזן את השעות הנכונות או דלג.':
+          'אם עבדת שעות שלא נרשמו, הזן את השעות שעבדת בפועל.'].filter(Boolean).join('\n');
     }else{
       const title=change.kind==='add'?'הוספת שעות':change.kind==='leave'?'דיווח היעדרות':'תיקון דיווח';
-      const type=types.find(t=>t.code===change.type);
-      const label=type?.name_he||type?.name_en||change.type;
       const proposed=change.kind==='type'||change.kind==='leave'?label:`${change.entry}–${change.exit} (${label})`;
       notice=[`${title} | ${date}`,`קיים: ${current}`,change.firstReport==='automatic_vacation'?'בלוח מופיעה חופשה אוטומטית.':'',
         `מוצע: ${proposed}`,change.kind==='leave'?'אשר רק אם זו ההיעדרות בפועל.':'אשר רק אם זה תואם לדיווח בפועל.'].filter(Boolean).join('\n');
     }
     const m=await this.t.send(owner,notice,{inline_keyboard:choices.map(group=>group.map(([text,v])=>({text,callback_data:`${key}:${v}`})) )});
-    this.s.set('action:'+key,{...messageState,message:m.message_id,status:'pending'});
+    this.s.set('action:'+key,{...messageState,message:m.message_id,status:'pending',verbs:choices.flat().map(([,verb])=>verb)});
     return m;
   }
   async callback(cb,owner){
@@ -246,7 +263,7 @@ export class Bot {
     const action=key&&this.s.get('action:'+key);
     if(!action||action.schema!==2||action.epoch!==(this.config().approvalEpoch??null)||action.owner!==owner||
       action.message!==cb.message.message_id||action.status!=='pending'||action.expires<=+this.now())return;
-    if(!this.config().writes)return;
+    if(!this.config().writes||(action.verbs&&!action.verbs.includes(verb)))return;
     const date=action.before.identity.date;
     if(verb==='actual'||verb==='skip'||verb==='sick'||verb==='vacation'){
       if(verb!=='skip'&&!action.review)return;
@@ -264,7 +281,7 @@ export class Bot {
       if(verb==='sick'||verb==='vacation')return this.command(owner,`/leave ${date} ${verb}`);
       return this.t.send(owner,'דולג. לא בוצע שינוי בחילן.');
     }
-    if(action.review||!action.change)return;
+    if(!action.change||(action.review&&(!action.verbs?.includes('ok')||action.change.kind!=='add')))return;
     const before=await this.p.read(date);
     if(before.revision!==action.before.revision){
       this.s.set('action:'+key,{...action,status:'stale'});
